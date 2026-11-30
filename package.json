@@ -1,0 +1,11 @@
+{
+  "name": "ctcrowe-web",
+  "private": true,
+  "description": "ccrowe.com static site",
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.js\""
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

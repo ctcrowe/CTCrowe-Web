@@ -7,6 +7,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<script src="game-logic.js"></script>
 <style>
   :root {
     --yellow: #FFD93D; --pink: #FF6B9D; --mint: #4ECDC4;
@@ -351,9 +352,7 @@ function buildPriceGrid() {
   });
 }
 
-function genRoomCode() {
-  return Math.random().toString(36).substring(2,6).toUpperCase();
-}
+const { genRoomCode, selectItemIndices, pickWinner, rankByCloseness, buildJoinUrl, validateItems } = GameLogic;
 
 // ── INIT SUPABASE + CREATE ROOM ──
 // Config loaded from config.json
@@ -373,6 +372,8 @@ async function loadConfig() {
     if (!itemsRes.ok) throw new Error('items.json not found (HTTP ' + itemsRes.status + ')');
     appConfig = await cfgRes.json();
     allItemsPool = await itemsRes.json();
+    const itemProblems = validateItems(allItemsPool);
+    if (itemProblems.length) throw new Error('items.json is invalid: ' + itemProblems[0]);
     if (!appConfig.supabase_url || appConfig.supabase_url.includes('YOUR_PROJECT')) {
       throw new Error('config.json still has placeholder values — fill in your real credentials.');
     }
@@ -408,10 +409,7 @@ async function initSupabase() {
     roomId = genRoomCode();
 
     // Store the selected item indices so all players load the same subset
-    const selectedIndices = allItemsPool
-      .map((_, i) => i)
-      .sort(() => Math.random() - 0.5)
-      .slice(0, 20);
+    const selectedIndices = selectItemIndices(allItemsPool.length);
     ITEMS = selectedIndices.map(i => allItemsPool[i]);
     itemPrices = ITEMS.map(i => i.price);
     buildPriceGrid();
@@ -424,10 +422,7 @@ async function initSupabase() {
     let joinBase = joinUrl || window.location.href.replace('host.html','player.html');
     // Strip any existing query string from base, then add all params
     const joinBaseClean = joinBase.split('?')[0];
-    const joinFull = joinBaseClean
-      + '?room=' + encodeURIComponent(roomId)
-      + '&u=' + encodeURIComponent(url)
-      + '&k=' + encodeURIComponent(key);
+    const joinFull = buildJoinUrl(joinBase, roomId, url, key);
 
     document.getElementById('lobby-code').textContent = roomId;
     document.getElementById('lobby-join-url').textContent = joinBaseClean.replace(/https?:\/\//,'');
@@ -565,20 +560,13 @@ function doReveal() {
   fireFireworks();
 
   // Determine winner
-  const guessEntries = players.map(p => ({ p, g: collectedGuesses[p] ?? 0 }));
-  let valid = guessEntries.filter(e => e.g <= actualPrice);
-  let winner;
-  if (valid.length > 0) {
-    winner = valid.reduce((best, e) => e.g > best.g ? e : best).p;
-  } else {
-    winner = guessEntries.reduce((best, e) => Math.abs(e.g - actualPrice) < Math.abs(best.g - actualPrice) ? e : best).p;
-  }
+  const winner = pickWinner(players, collectedGuesses, actualPrice);
   scores[winner] = (scores[winner] || 0) + 1;
 
   // Results grid
   const grid = document.getElementById('results-grid');
   grid.innerHTML = '';
-  const sorted = [...players].sort((a,b) => Math.abs((collectedGuesses[a]??0)-actualPrice) - Math.abs((collectedGuesses[b]??0)-actualPrice));
+  const sorted = rankByCloseness(players, collectedGuesses, actualPrice);
   sorted.forEach(p => {
     const g = collectedGuesses[p] ?? 0;
     const diff = g - actualPrice;
