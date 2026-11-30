@@ -73,10 +73,11 @@
     svg.append(overlay);
 
     let vb;
+    let fitBox = content; // what "Fit" frames: the whole drawing, or a chosen area
     const apply = () => svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
     const fit = () => {
       const r = container.getBoundingClientRect();
-      vb = fitViewBox(content, r.width || 1, r.height || 1);
+      vb = fitViewBox(fitBox, r.width || 1, r.height || 1);
       apply();
     };
     fit();
@@ -141,6 +142,8 @@
       svg,
       overlay,
       fit,
+      // Frame a box {x, y, w, h} in feet (null = whole drawing); "Fit" returns to it.
+      fitTo: box => { fitBox = box || content; fit(); },
       zoomIn: () => zoomAt(1.4),
       zoomOut: () => zoomAt(1 / 1.4),
       setLayer: (name, visible) => container.classList.toggle(`hide-${name}`, !visible),

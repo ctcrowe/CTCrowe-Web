@@ -1,0 +1,211 @@
+// Rule-based layout generator for the 1603 Parker St footprint.
+// From a seed it picks a program (bedrooms, open or separate kitchen, which end
+// the living spaces go), then splits the footprint into rooms:
+//   public zone (living, kitchen, dining) | private zone (bedrooms, bath, laundry
+//   on either side of a hall that opens into the public zone).
+// Every room must meet a minimum width and area; the generator retries until it does.
+// Units are feet, origin at the house NW corner (x east, y south), matching the drawing.
+// These are concept layouts for testing, not designed or code-checked plans.
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.LayoutGenerator = api;
+})(typeof self !== 'undefined' ? self : this, function () {
+  const FOOTPRINT = { x: 0, y: 0, w: 47, h: 25 };
+  const HALL_DEPTH = 3.5;
+  const GRID = 0.5; // walls land on 6" increments
+
+  // Minimum short side (ft) and area (sf) per room type, and the zone each belongs to.
+  const RULES = {
+    'kitchen-living': { minSide: 12, minArea: 260, zone: 'public' },
+    living:   { minSide: 11, minArea: 150, zone: 'public' },
+    kitchen:  { minSide: 8,  minArea: 90,  zone: 'public' },
+    dining:   { minSide: 9,  minArea: 90,  zone: 'public' },
+    primary:  { minSide: 10.5, minArea: 130, zone: 'private' },
+    bedroom:  { minSide: 9,  minArea: 90,  zone: 'private' },
+    bath:     { minSide: 5,  minArea: 38,  zone: 'service' },
+    laundry:  { minSide: 5,  minArea: 25,  zone: 'service' },
+    hall:     { minSide: 3,  minArea: 0,   zone: 'circulation' },
+  };
+
+  function rng(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const snap = v => Math.round(v / GRID) * GRID;
+  const sumArea = rooms => rooms.reduce((s, r) => s + r.target, 0);
+  const between = (rand, lo, hi) => lo + rand() * (hi - lo);
+
+  function shuffle(list, rand) {
+    const a = [...list];
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  // Choose the program for a seed.
+  function pickProgram(rand) {
+    const bedrooms = rand() < 0.5 ? 2 : 3;
+    const openPlan = rand() < 0.5;
+    const baths = bedrooms === 3 && rand() < 0.5 ? 2 : 1;
+    const publicSide = rand() < 0.5 ? 'west' : 'east';
+
+    const pub = openPlan
+      ? [{ type: 'kitchen-living', name: 'Kitchen / Living', target: 340 }, { type: 'dining', name: 'Dining', target: 120 }]
+      : [{ type: 'living', name: 'Living', target: 220 }, { type: 'kitchen', name: 'Kitchen', target: 140 }, { type: 'dining', name: 'Dining', target: 110 }];
+
+    const north = [{ type: 'primary', name: 'Primary bedroom', target: 165 }];
+    const south = [];
+    for (let i = 2; i <= bedrooms; i++) {
+      const room = { type: 'bedroom', name: `Bedroom ${i}`, target: 120 };
+      (i === 2 ? south : north).push(room);
+    }
+    for (let i = 1; i <= baths; i++) (i === 1 ? south : north).push({ type: 'bath', name: baths > 1 ? `Bath ${i}` : 'Bath', target: 50 });
+    south.push({ type: 'laundry', name: 'Laundry', target: 35 });
+
+    return { bedrooms, baths, openPlan, publicSide, pub, north, south };
+  }
+
+  const ceilG = v => Math.ceil(v / GRID - 1e-9) * GRID;
+  const floorG = v => Math.floor(v / GRID + 1e-9) * GRID;
+  // Narrowest a group of rooms can be squeezed in either direction.
+  const need = group => Math.max(...group.map(r => RULES[r.type].minSide));
+
+  // Split `rect` among `rooms` by binary slicing, with cuts on a 6" grid.
+  // Every split point and both cut directions are scored: cuts must leave each side
+  // wide enough for its rooms, then stay close to the target areas and avoid long,
+  // skinny rooms. A little randomness picks among near-equal options.
+  // `directions`: which cuts are allowed. [true] = only north-south walls, so every
+  // room spans the full depth of `rect` (used beside the hall so each room touches it).
+  function splitRooms(rect, rooms, rand, out, directions = [true, false]) {
+    if (rooms.length === 1) {
+      out.push({ ...rooms[0], x: rect.x, y: rect.y, w: rect.w, h: rect.h });
+      return;
+    }
+    const total = sumArea(rooms);
+    let best = null;
+    for (let k = 1; k < rooms.length; k++) {
+      const a = rooms.slice(0, k), b = rooms.slice(k);
+      const frac = sumArea(a) / total;
+      for (const acrossX of directions) {
+        const len = acrossX ? rect.w : rect.h;     // length being divided
+        const depth = acrossX ? rect.h : rect.w;   // shared by both sides
+        if (depth < need(a) || depth < need(b)) continue;
+        const lo = ceilG(need(a)), hi = floorG(len - need(b));
+        if (lo > hi) continue;
+        const cut = Math.min(Math.max(snap(len * frac), lo), hi);
+        let score = Math.abs(cut / len - frac) * 2 + rand() * 0.25;
+        for (const [group, size] of [[a, cut], [b, len - cut]]) {
+          if (group.length === 1) score += Math.max(0, Math.max(size / depth, depth / size) - 2) * 0.6;
+        }
+        if (!best || score < best.score) best = { score, a, b, cut, acrossX };
+      }
+    }
+    if (!best) {
+      // Nothing fits; split the longer side by area and let the caller retry.
+      const k = Math.ceil(rooms.length / 2);
+      const a = rooms.slice(0, k);
+      const acrossX = directions.length === 1 ? directions[0] : rect.w >= rect.h;
+      const len = acrossX ? rect.w : rect.h;
+      best = { a, b: rooms.slice(k), acrossX, cut: Math.min(Math.max(snap(len * sumArea(a) / total), GRID), len - GRID) };
+    }
+    const { a, b, cut, acrossX } = best;
+    if (acrossX) {
+      splitRooms({ x: rect.x, y: rect.y, w: cut, h: rect.h }, a, rand, out, directions);
+      splitRooms({ x: rect.x + cut, y: rect.y, w: rect.w - cut, h: rect.h }, b, rand, out, directions);
+    } else {
+      splitRooms({ x: rect.x, y: rect.y, w: rect.w, h: cut }, a, rand, out, directions);
+      splitRooms({ x: rect.x, y: rect.y + cut, w: rect.w, h: rect.h - cut }, b, rand, out, directions);
+    }
+  }
+
+  function violations(rooms) {
+    const out = [];
+    for (const r of rooms) {
+      const rule = RULES[r.type];
+      const side = Math.min(r.w, r.h), area = r.w * r.h;
+      if (side < rule.minSide) out.push(`${r.name} is ${side}' wide (min ${rule.minSide}')`);
+      if (area < rule.minArea) out.push(`${r.name} is ${Math.round(area)} sf (min ${rule.minArea} sf)`);
+    }
+    return out;
+  }
+
+  // The hall must meet a single public room for at least 3', so there is room for
+  // an opening between them (a hall ending at a room corner would be a dead end).
+  function hallProblems(rooms) {
+    const hall = rooms.find(r => r.type === 'hall');
+    const ok = rooms.some(r => {
+      if (r.zone !== 'public') return false;
+      const touches = Math.abs(r.x + r.w - hall.x) < 1e-9 || Math.abs(hall.x + hall.w - r.x) < 1e-9;
+      const overlap = Math.min(r.y + r.h, hall.y + hall.h) - Math.max(r.y, hall.y);
+      return touches && overlap >= 3 - 1e-9;
+    });
+    return ok ? [] : ['Hall does not line up with a living space'];
+  }
+
+  function attempt(program, rand) {
+    const F = FOOTPRINT;
+    const pubArea = sumArea(program.pub);
+    const privArea = sumArea(program.north) + sumArea(program.south) + HALL_DEPTH * 22;
+    const pubW = Math.min(30, Math.max(16, snap(F.w * (pubArea / (pubArea + privArea)) * between(rand, 0.9, 1.1))));
+    const privW = F.w - pubW;
+    const pubX = program.publicSide === 'west' ? F.x : F.x + privW;
+    const privX = program.publicSide === 'west' ? F.x + pubW : F.x;
+
+    const rooms = [];
+    splitRooms({ x: pubX, y: F.y, w: pubW, h: F.h }, shuffle(program.pub, rand), rand, rooms);
+
+    // Private zone: north rooms | hall | south rooms. The hall runs the full zone
+    // width, so it meets the public zone and every private room opens onto it.
+    const usable = F.h - HALL_DEPTH;
+    const n = sumArea(program.north), s = sumArea(program.south);
+    const northH = Math.min(usable - 9, Math.max(9, snap(usable * (n / (n + s)) * between(rand, 0.92, 1.08))));
+    splitRooms({ x: privX, y: F.y, w: privW, h: northH }, shuffle(program.north, rand), rand, rooms, [true]);
+    rooms.push({ type: 'hall', name: 'Hall', target: 0, x: privX, y: F.y + northH, w: privW, h: HALL_DEPTH });
+    splitRooms({ x: privX, y: F.y + northH + HALL_DEPTH, w: privW, h: usable - northH }, shuffle(program.south, rand), rand, rooms, [true]);
+
+    return rooms.map(({ target, ...r }) => ({ ...r, area: r.w * r.h, zone: RULES[r.type].zone }));
+  }
+
+  // Generate one layout. Deterministic for a given seed.
+  function generateLayout(seed, { maxAttempts = 300 } = {}) {
+    const rand = rng(seed);
+    const program = pickProgram(rand);
+    let best = null;
+    for (let i = 0; i < maxAttempts; i++) {
+      const rooms = attempt(program, rand);
+      const problems = [...violations(rooms), ...hallProblems(rooms)];
+      if (!best || problems.length < best.problems.length) best = { rooms, problems, attempts: i + 1 };
+      if (!problems.length) break;
+    }
+    const { bedrooms, baths, openPlan, publicSide } = program;
+    return {
+      seed,
+      footprint: { ...FOOTPRINT },
+      program: { bedrooms, baths, openPlan, publicSide },
+      rooms: best.rooms,
+      valid: best.problems.length === 0,
+      problems: best.problems,
+      attempts: best.attempts,
+      summary: `${bedrooms} bed · ${baths} bath · ${openPlan ? 'open kitchen' : 'separate kitchen'} · living ${publicSide}`,
+    };
+  }
+
+  // 10.5 -> 10'-6", 12 -> 12'
+  function feetInches(ft) {
+    let inches = Math.round(ft * 12);
+    const f = Math.floor(inches / 12);
+    inches -= f * 12;
+    return inches ? `${f}'-${inches}"` : `${f}'`;
+  }
+
+  return { FOOTPRINT, RULES, generateLayout, feetInches, violations };
+});

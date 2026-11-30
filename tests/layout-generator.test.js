@@ -1,0 +1,93 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { FOOTPRINT, RULES, generateLayout, feetInches } = require('../js/layout-generator.js');
+
+const SEEDS = Array.from({ length: 300 }, (_, i) => i + 1);
+
+test('same seed gives the same layout', () => {
+  assert.deepEqual(generateLayout(42), generateLayout(42));
+});
+
+test('every seed produces a valid layout', () => {
+  const failed = SEEDS.filter(s => !generateLayout(s).valid);
+  assert.deepEqual(failed, [], 'seeds with rooms under the minimum size');
+});
+
+test('rooms tile the footprint exactly: in bounds, no overlaps, no gaps', () => {
+  for (const seed of SEEDS) {
+    const { rooms } = generateLayout(seed);
+    const F = FOOTPRINT;
+    const area = rooms.reduce((s, r) => s + r.w * r.h, 0);
+    assert.ok(Math.abs(area - F.w * F.h) < 1e-6, `seed ${seed}: rooms cover ${area} sf, footprint is ${F.w * F.h}`);
+    for (const r of rooms) {
+      assert.ok(r.x >= F.x - 1e-9 && r.y >= F.y - 1e-9 && r.x + r.w <= F.x + F.w + 1e-9 && r.y + r.h <= F.y + F.h + 1e-9,
+        `seed ${seed}: ${r.name} out of bounds`);
+    }
+    for (let i = 0; i < rooms.length; i++) for (let j = i + 1; j < rooms.length; j++) {
+      const a = rooms[i], b = rooms[j];
+      const overlap = a.x < b.x + b.w - 1e-9 && b.x < a.x + a.w - 1e-9 && a.y < b.y + b.h - 1e-9 && b.y < a.y + a.h - 1e-9;
+      assert.ok(!overlap, `seed ${seed}: ${a.name} overlaps ${b.name}`);
+    }
+  }
+});
+
+test('walls land on a 6" grid', () => {
+  for (const seed of SEEDS.slice(0, 50)) {
+    for (const r of generateLayout(seed).rooms) {
+      for (const v of [r.x, r.y, r.w, r.h]) assert.ok(Math.abs(v * 2 - Math.round(v * 2)) < 1e-9, `seed ${seed}: ${r.name} has ${v}`);
+    }
+  }
+});
+
+test('program matches the summary and every room meets its minimums', () => {
+  for (const seed of SEEDS) {
+    const L = generateLayout(seed);
+    const count = type => L.rooms.filter(r => r.type === type).length;
+    assert.equal(count('primary') + count('bedroom'), L.program.bedrooms);
+    assert.equal(count('bath'), L.program.baths);
+    assert.equal(count('hall'), 1);
+    assert.equal(count('kitchen-living') === 1, L.program.openPlan);
+    for (const r of L.rooms) {
+      assert.ok(Math.min(r.w, r.h) >= RULES[r.type].minSide, `seed ${seed}: ${r.name} too narrow`);
+      assert.ok(r.area >= RULES[r.type].minArea, `seed ${seed}: ${r.name} too small`);
+    }
+  }
+});
+
+test('the hall reaches the public zone, so every private room has access', () => {
+  for (const seed of SEEDS) {
+    const L = generateLayout(seed);
+    const hall = L.rooms.find(r => r.type === 'hall');
+    const pub = L.rooms.filter(r => r.zone === 'public');
+    const pubMinX = Math.min(...pub.map(r => r.x)), pubMaxX = Math.max(...pub.map(r => r.x + r.w));
+    const touches = Math.abs(hall.x - pubMaxX) < 1e-9 || Math.abs(hall.x + hall.w - pubMinX) < 1e-9;
+    assert.ok(touches, `seed ${seed}: hall does not meet the public zone`);
+    for (const r of L.rooms.filter(r => r.zone === 'private' || r.zone === 'service')) {
+      const sharesEdge = Math.abs(r.y + r.h - hall.y) < 1e-9 || Math.abs(r.y - (hall.y + hall.h)) < 1e-9;
+      assert.ok(sharesEdge, `seed ${seed}: ${r.name} is not on the hall`);
+    }
+  }
+});
+
+test('the seeds cover every program combination', () => {
+  const seen = new Set(SEEDS.map(s => generateLayout(s).summary));
+  assert.ok(seen.size >= 8, `only ${seen.size} distinct programs`);
+});
+
+test('feetInches', () => {
+  assert.equal(feetInches(12), `12'`);
+  assert.equal(feetInches(10.5), `10'-6"`);
+  assert.equal(feetInches(3.25), `3'-3"`);
+});
+
+test('the hall lines up with one living space for at least 3 ft', () => {
+  for (const seed of SEEDS) {
+    const L = generateLayout(seed);
+    const hall = L.rooms.find(r => r.type === 'hall');
+    const best = Math.max(...L.rooms.filter(r => r.zone === 'public').map(r => {
+      const touches = Math.abs(r.x + r.w - hall.x) < 1e-9 || Math.abs(hall.x + hall.w - r.x) < 1e-9;
+      return touches ? Math.min(r.y + r.h, hall.y + hall.h) - Math.max(r.y, hall.y) : 0;
+    }));
+    assert.ok(best >= 3, `seed ${seed}: hall meets a living space for only ${best}'`);
+  }
+});

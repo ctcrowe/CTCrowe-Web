@@ -54,3 +54,47 @@
 
 .plan-notes { margin-top: 20px; color: var(--muted); font-size: 15px; max-width: 72ch; }
 .plan-notes code { font-family: var(--font-mono); font-size: 13px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+
+/* ── Layout options ── */
+.selected-head { display: flex; justify-content: space-between; align-items: end; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.selected-head h2 { font-size: clamp(22px, 3vw, 30px); letter-spacing: -0.01em; margin: 0; }
+.selected-summary { margin: 2px 0 0; color: var(--muted); font-size: 15px; }
+
+.plan-viewer.hide-layout #overlay { display: none; }
+
+/* Generated plans (js/plan-drafter.js) use the drawing's own gray line work. */
+/* With "Existing" on, drop the white mask so both plans show for comparison. */
+.plan-viewer:not(.hide-plan) .draft-mask { display: none; }
+.draft-text { fill: #666666; stroke: none; font-family: 'Arial Narrow', Arial, sans-serif; }
+/* Thumbnails are small: thicken the fine lines so furniture still reads. */
+.option-card .thumb .draft-furniture, .option-card .thumb .draft-window { stroke-width: 0.07; }
+.option-card .thumb .draft-swing { stroke-width: 0.05; }
+
+/* Room schedule */
+.schedule-wrap { margin-top: 14px; overflow-x: auto; }
+.schedule { border-collapse: collapse; width: 100%; max-width: 560px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.schedule th, .schedule td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); }
+.schedule thead th { font-family: var(--font-mono); font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.schedule tbody th { font-weight: 500; }
+.schedule td { color: var(--muted); }
+.schedule .num { text-align: right; padding-right: 0; }
+.schedule tfoot th, .schedule tfoot td { font-weight: 600; color: var(--ink); border-bottom: 0; }
+
+/* Option cards */
+.plan-page .options { margin-top: 40px; padding-block: 0; border: 0; }
+.options-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.options-head h2 { font-size: clamp(22px, 3vw, 30px); letter-spacing: -0.01em; margin: 0; }
+.option-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 14px; }
+.option-card {
+  display: flex; flex-direction: column; text-align: left; padding: 0; cursor: pointer;
+  font: inherit; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
+}
+.option-card:hover { border-color: var(--muted); }
+.option-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.option-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.option-card .thumb { display: block; width: 100%; aspect-ratio: 51 / 30; background: #fff; border-bottom: 1px solid var(--line); }
+.option-text { display: grid; gap: 2px; padding: 12px 14px 14px; }
+.option-name { font-weight: 600; }
+.option-meta { color: var(--muted); font-size: 14px; }
+.option-stats { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
