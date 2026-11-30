@@ -45,6 +45,8 @@ test('sanitize drops malformed stored data', () => {
   assert.equal(s.createdAt, 0);
   assert.equal(s.comment, '');
   assert.equal(M.sanitize(null), null);
+  const keys = M.sanitize({ revisionKeys: ['plan-a', 'plan-a', 'bad key', 5], revisionKey: 'plan-b' }).revisionKeys;
+  assert.deepEqual(keys, ['plan-a', 'plan-b']);
 });
 
 test('markupSvg draws strokes and numbered pins with no bad numbers', () => {

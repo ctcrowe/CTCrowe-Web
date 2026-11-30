@@ -123,3 +123,21 @@ test('renderDraft draws double-line walls in the drawing style, with no bad numb
   assert.ok(svg.includes('PRIMARY BEDROOM'));
   assert.ok(!renderDraft(drafts[0], { labels: false }).includes('draft-labels'));
 });
+
+test('the fireplace is drafted, with windows, doors and furniture clear of it', () => {
+  for (const d of drafts) {
+    const fp = d.openings.filter(o => o.kind === 'fireplace');
+    assert.equal(fp.length, 1, `seed ${d.seed}: ${fp.length} fireplaces`);
+    const f = fp[0];
+    for (const o of d.openings) {
+      if (o === f || o.exterior !== 'N') continue;
+      assert.ok(o.b <= f.a + EPS || o.a >= f.b - EPS, `seed ${d.seed}: ${o.kind} overlaps the fireplace`);
+    }
+    const room = d.rooms[f.rooms[0].id];
+    const hearth = { x0: f.a, x1: f.b, y0: room.interior.y0, y1: room.interior.y0 + 1.67 };
+    for (const it of room.furniture) assert.ok(!rectsOverlap(it.body, hearth), `seed ${d.seed}: ${it.kind} on the hearth`);
+  }
+  const svg = renderDraft(drafts[0]);
+  assert.match(svg, /class="draft-fireplace"/);
+  assert.match(svg, /fill="url\(#fp-hatch\)"/);
+});

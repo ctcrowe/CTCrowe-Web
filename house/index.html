@@ -363,11 +363,15 @@
     <div class="markup-panel" id="markup-panel" hidden>
       <div class="markup-compose">
         <h3>Mark up <span id="markup-plan-name">this plan</span></h3>
-        <p class="markup-hint">Use <b>Pen</b> to sketch changes and <b>Note</b> to pin numbered comments on the plan. Send it, then ask Claude Code to process the open plan markups. The revision appears here as a new card.</p>
+        <p class="markup-hint">Use <b>Pen</b> to sketch changes and <b>Note</b> to pin numbered comments on the plan.
+          <span id="revise-hint" hidden><b>Revise now</b> asks Claude to redraw this plan right here (about a minute, using your Claude account).</span>
+          <b>Send to Claude Code</b> queues it for a Claude Code session, which can also change the generator's rules. Either way the revision appears as a new card.</p>
         <ol class="markup-notes" id="markup-notes" hidden></ol>
         <label class="field-label" for="markup-comment">Overall comment</label>
         <textarea id="markup-comment" rows="3" placeholder="For example: make the primary bedroom bigger and put the laundry next to the kitchen."></textarea>
         <div class="markup-actions">
+          <button class="btn btn-primary" type="button" id="markup-revise" hidden>Revise now</button>
+          <button class="tool-btn" type="button" id="markup-stop" hidden>Stop</button>
           <button class="btn btn-primary" type="button" id="markup-send">Send to Claude Code</button>
           <span class="markup-status" id="markup-status" role="status"></span>
         </div>
@@ -416,6 +420,7 @@
   <script src="../js/layout-generator.js"></script>
   <script src="../js/plan-drafter.js"></script>
   <script src="../js/plan-markup.js"></script>
+  <script src="../js/plan-revise.js"></script>
   <script>
     (function () {
       // The drawing is embedded in this page, so it works opened straight from disk.
@@ -460,7 +465,6 @@
       const summaryOf = (layout) => {
         const p = layout.program || {};
         const parts = [`${p.bedrooms} bed`, `${p.baths} bath`, p.openPlan ? 'open kitchen' : 'separate kitchen'];
-        if (p.publicSide) parts.push(`living ${p.publicSide}`);
         return parts.join(' · ');
       };
 
@@ -468,10 +472,12 @@
       function takeSeeds(count, distinct) {
         const seen = new Set(options.map(o => o.layout && o.layout.summary));
         const out = [];
+        const start = nextSeed;
         while (out.length < count && nextSeed < 10000) {
           const layout = G.generateLayout(nextSeed++);
           if (byKey.has(`seed-${layout.seed}`)) continue;
-          if (distinct && seen.has(layout.summary)) continue;
+          // Prefer new programs, but stop insisting once they run out.
+          if (distinct && seen.has(layout.summary) && nextSeed - start < 60) continue;
           seen.add(layout.summary);
           out.push(layout);
         }
@@ -724,10 +730,11 @@
 
       function onPlanSelected() {
         if (!markupDb) return;
+        updateReviseButton();
         shownMarkupId = null;
         document.getElementById('markup-plan-name').textContent = selected.name;
         document.getElementById('markup-comment').value = draftFor(selected.key).comment;
-        setStatus('');
+        setStatus(justSaved && justSaved.key === selected.key ? `Saved ${justSaved.name}. Mark it up again to keep refining.` : '');
         renderNotesList();
         renderMarkupLayer();
         renderHistory();
@@ -780,13 +787,18 @@
             p.append(Object.assign(document.createElement('strong'), { textContent: 'Claude Code: ' }), m.response);
             li.append(p);
           }
-          if (m.revisionKey && /^plan-[A-Za-z0-9_-]+$/.test(m.revisionKey)) {
-            const rev = byKey.get(m.revisionKey);
-            const a = document.createElement('a');
-            a.href = `#${m.revisionKey}`;
-            a.className = 'markup-rev-link';
-            a.textContent = `Open ${rev ? rev.name : 'the revision'}`;
-            li.append(a);
+          if (m.revisionKeys.length) {
+            const links = document.createElement('p');
+            links.className = 'markup-rev-links';
+            for (const key of m.revisionKeys) {
+              const rev = byKey.get(key);
+              const a = document.createElement('a');
+              a.href = `#${key}`;
+              a.className = 'markup-rev-link';
+              a.textContent = `Open ${rev ? rev.name : 'revision'}`;
+              links.append(a);
+            }
+            li.append(links);
           }
           return li;
         }));
@@ -830,6 +842,132 @@
         }
       }
 
+      // ── Revise now: Claude redraws the plan in the page (published version only) ──
+      let sample = null, sampleTools = false, reviseCtl = null, justSaved = null;
+
+      function updateReviseButton() {
+        const btn = document.getElementById('markup-revise');
+        if (!sample || btn.hidden) return;
+        const can = !!(selected && selected.layout);
+        btn.disabled = !can || !!reviseCtl;
+        btn.title = can ? '' : 'Revise works on generated plans and revisions. For the existing plan, use Send to Claude Code.';
+      }
+
+      function hideRevise() {
+        document.getElementById('markup-revise').hidden = true;
+        document.getElementById('revise-hint').hidden = true;
+        document.getElementById('markup-send').className = 'btn btn-primary';
+      }
+
+      const REVISE_ERRORS = {
+        rate_limited: 'Claude is busy or you’ve reached a usage limit. Try again in a little while.',
+        session_expired: 'Your Claude session expired. Sign in again, then retry.',
+        refused: 'Claude declined this request. Try rewording the notes.',
+        invalid_json: 'Claude’s answer couldn’t be read. Try again.',
+        empty_completion: 'Claude didn’t return a plan. Try again, or simplify the markup.',
+        prompt_too_large: 'This markup is too large to send. Try fewer or shorter strokes.',
+      };
+
+      async function reviseNow() {
+        if (!selected.layout || reviseCtl) return;
+        const d = draftFor(selected.key);
+        d.comment = document.getElementById('markup-comment').value;
+        const markup = PlanMarkup.buildMarkup({
+          planKey: selected.key, planName: selected.name, layout: selected.layout,
+          strokes: d.strokes, notes: d.notes, comment: d.comment,
+        });
+        if (PlanMarkup.isEmpty(markup)) { setStatus('Add a sketch, a note or a comment first.'); return; }
+
+        const plan = selected;
+        const footprint = plan.layout.footprint;
+        const prompt = PlanRevise.buildRevisePrompt({ layout: plan.layout, planName: plan.name, markup, RULES: G.RULES, FIREPLACE: G.FIREPLACE });
+        reviseCtl = new AbortController();
+        const signal = reviseCtl.signal;
+        const stopBtn = document.getElementById('markup-stop');
+        const sendBtn = document.getElementById('markup-send');
+        stopBtn.hidden = false;
+        sendBtn.disabled = true;
+        updateReviseButton();
+        let checks = 0;
+        const tools = sampleTools ? [{
+          name: 'check_layout',
+          description: 'Check a candidate plan against the house rules. Returns {errors, warnings}. Errors must all be fixed before answering; warnings are rule breaks to avoid where possible.',
+          inputSchema: {
+            type: 'object', required: ['rooms'],
+            properties: { rooms: { type: 'array', items: { type: 'object', required: ['type', 'name', 'x', 'y', 'w', 'h'],
+              properties: { type: { type: 'string' }, name: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } } } } },
+          },
+          execute(input) {
+            checks++;
+            setStatus('Claude is checking a draft layout (' + checks + ')…');
+            const c = PlanRevise.checkAnswer({ rooms: input && input.rooms }, G.validateLayout, footprint);
+            return { errors: c.errors.slice(0, 20), warnings: c.warnings.slice(0, 20) };
+          },
+        }] : undefined;
+
+        setStatus('Asking Claude… The first time, allow this page to use your Claude account.');
+        try {
+          let answer = await sample.json(prompt, { signal, tools, modelTier: 'default' });
+          let res = PlanRevise.checkAnswer(answer, G.validateLayout, footprint);
+          if (!res.ok) {
+            // One correction round, with the exact problems.
+            setStatus('Fixing the layout…');
+            answer = await sample.json(prompt + '\n\nYour previous answer was:\n' + JSON.stringify(answer).slice(0, 20000) +
+              '\nIt failed these checks:\n- ' + res.errors.join('\n- ') + '\nFix them and reply with the complete JSON again.', { signal, tools, modelTier: 'default' });
+            res = PlanRevise.checkAnswer(answer, G.validateLayout, footprint);
+          }
+          if (!res.ok) {
+            setStatus('Claude’s revision didn’t fit the rules (' + res.errors[0] + '). Try again, or use Send to Claude Code.');
+            return;
+          }
+          const next = PlanRevise.nextRevisionId(plan.family, new Set(byKey.keys()));
+          const root = byKey.get(plan.family) || plan;
+          const name = root.name + ' · Rev ' + next.letter;
+          const response = [res.summary, res.unmet && ('Not done: ' + res.unmet), res.warnings.length && ('Rule warnings: ' + res.warnings.join('; '))]
+            .filter(Boolean).join(' ');
+          setStatus('Saving the revision…');
+          await markupDb.doc('plans/' + next.id).set({
+            name, parentKey: plan.key, layout: PlanMarkup.layoutSnapshot(res.layout), note: res.summary.slice(0, 500),
+            createdAt: Date.now(), source: 'revise-now',
+          });
+          await markupDb.collection('markups').add(Object.assign({}, markup, {
+            status: 'resolved', response: response.slice(0, 2000), revisionKeys: ['plan-' + next.id], answeredBy: 'revise-now',
+          }));
+          drafts.delete(plan.key);
+          if (selected === plan) { document.getElementById('markup-comment').value = ''; setMode('pan'); renderNotesList(); renderMarkupLayer(); }
+          justSaved = { key: 'plan-' + next.id, name };
+          setStatus('Saved ' + name + '.');
+          if (byKey.has('plan-' + next.id)) select(byKey.get('plan-' + next.id)); else pendingHash = 'plan-' + next.id;
+        } catch (e) {
+          const code = e && e.code;
+          if (code === 'cancelled') setStatus('Stopped.');
+          else if (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'].includes(code)) {
+            hideRevise();
+            setStatus('Claude isn’t available to this page for your account. Use Send to Claude Code instead.');
+          } else if (REVISE_ERRORS[code]) setStatus(REVISE_ERRORS[code]);
+          else if (code === 'quota_exceeded') setStatus('Storage is full. Delete old markups or revisions first.');
+          else setStatus('Couldn’t finish the revision. Check your connection and try again.');
+        } finally {
+          reviseCtl = null;
+          stopBtn.hidden = true;
+          sendBtn.disabled = false;
+          updateReviseButton();
+        }
+      }
+
+      async function enableRevise() {
+        try { sample = await window.claude.use('sample'); } catch (e) { sample = null; }
+        if (!sample || !markupDb) return;
+        const caps = await sample.limits().catch(() => null);
+        sampleTools = !!(caps && caps.tools);
+        document.getElementById('markup-revise').hidden = false;
+        document.getElementById('revise-hint').hidden = false;
+        document.getElementById('markup-send').className = 'btn';
+        document.getElementById('markup-revise').addEventListener('click', reviseNow);
+        document.getElementById('markup-stop').addEventListener('click', () => reviseCtl && reviseCtl.abort());
+        updateReviseButton();
+      }
+
       async function enableMarkup() {
         if (!window.claude || typeof window.claude.use !== 'function') return; // the static site: no storage
         let db = null;
@@ -857,6 +995,7 @@
         document.getElementById('markup-comment').addEventListener('input', e => { draftFor(selected.key).comment = e.target.value; });
         document.getElementById('markup-send').addEventListener('click', sendMarkup);
         onPlanSelected();
+        enableRevise();
 
         // Saved markups and revisions; a note appears if storage is slow to answer.
         const slow = setTimeout(() => {

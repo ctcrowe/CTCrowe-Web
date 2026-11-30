@@ -83,7 +83,7 @@
   // ── Openings ──
   // Each opening: { kind: 'door'|'cased'|'entry'|'window', orient, faces:[f0,f1], a, b,
   //   rooms: [{ id, side }], swing?: { room, side, hinge: 'a'|'b', width } }
-  function buildOpenings(rooms, F) {
+  function buildOpenings(rooms, F, fixtures = []) {
     const openings = [];
     const hall = rooms.find(r => r.type === 'hall');
     const span = (id, side) => rooms[id].faces[side].span;
@@ -133,6 +133,16 @@
       const mid = (s0 + s1) / 2;
       interiorOpening(i, j, 'cased', mid - width / 2, mid + width / 2);
     }));
+
+    // Fireplace: a masonry chimney in the north wall. It is recorded as an opening so
+    // the wall lines break around it and windows, doors and furniture keep clear.
+    for (const fx of fixtures) {
+      if (fx.type !== 'fireplace') continue;
+      const room = rooms.find(r => near(r.y, F.y) && r.faces.N.span[0] <= fx.x0 + EPS && r.faces.N.span[1] >= fx.x1 - EPS);
+      if (!room) continue;
+      openings.push({ kind: 'fireplace', orient: 'h', faces: [F.y, F.y + EXT], a: fx.x0, b: fx.x1,
+        rooms: [{ id: room.id, side: 'N' }], exterior: 'N', fireplace: { ...fx, room: room.id } });
+    }
 
     // Front door on a street side: Parker St (south), then California St (west).
     // Living spaces first; the door sits near the inner end of the wall so the
@@ -194,8 +204,9 @@
         const face = room.faces[side];
         // Door swing, or a walkway in front of an opening.
         const swing = o.swing && o.swing.room === room.id;
-        const rect = uvRect(face, o.a, o.b, 0, swing ? o.swing.width : 2.5);
-        rect.kind = swing ? 'swing' : 'path';
+        const hearth = o.kind === 'fireplace';
+        const rect = uvRect(face, o.a, o.b, 0, swing ? o.swing.width : hearth ? 3 : 2.5);
+        rect.kind = swing || hearth ? 'swing' : 'path';
         ctx.keepouts.push(rect);
       }
     }
@@ -299,9 +310,11 @@
       if (!b) return;
       for (const u of stands) placeAt(ctx, 'nightstand', b.side, u === 'left' ? b.u - 1.75 : b.u + b.w + 0.25, 1.5, 1.5);
     };
+    const fireSide = openings.some(o => o.kind === 'fireplace' && o.rooms[0].id === room.id) ? 'N' : null;
+    const sofaSide = s => (doors.includes(s) ? 2 : 0) + (fireSide && s === opposite[fireSide] ? -4 : 0);
     const sofa = () =>
-      placeOnWall(ctx, { kind: 'sofa', w: 7, d: 3, clear: 4.5, prefer: 'center', sideScore: s => (doors.includes(s) ? 2 : 0) }) ||
-      placeOnWall(ctx, { kind: 'sofa', w: 6, d: 3, clear: 4.5, prefer: 'center' });
+      placeOnWall(ctx, { kind: 'sofa', w: 7, d: 3, clear: 4.5, prefer: 'center', sideScore: sofaSide }) ||
+      placeOnWall(ctx, { kind: 'sofa', w: 6, d: 3, clear: 4.5, prefer: 'center', sideScore: sofaSide });
     const counter = () => {
       for (const w of [12, 10.5, 9, 8.5]) {
         const c = placeOnWall(ctx, { kind: 'counter', w, d: 2.5, clear: 3, prefer: 'corner', tall: false });
@@ -366,7 +379,7 @@
     });
     const hall = rooms.find(r => r.type === 'hall');
     hall.id = rooms.indexOf(hall);
-    const openings = buildOpenings(rooms, F);
+    const openings = buildOpenings(rooms, F, layout.fixtures || []);
     rooms.forEach(r => { r.furniture = r.type === 'hall' ? [] : furnish(r, openings); });
     rooms.forEach(r => { r.label = r.type === 'hall' ? null : labelFor(r); });
     return { seed: layout.seed, footprint: F, rooms, openings };
@@ -408,6 +421,7 @@
     }
     // Jambs close the wall at each side of every opening.
     for (const o of draft.openings) {
+      if (o.kind === 'fireplace') continue;
       for (const u of [o.a, o.b]) {
         const [x1, y1] = pt(o.orient, u, o.faces[0]), [x2, y2] = pt(o.orient, u, o.faces[1]);
         d.push(line(x1, y1, x2, y2));
@@ -517,6 +531,27 @@
     return s;
   }
 
+  // Fireplace in plan: chimney mass (projecting outside the wall) hatched as masonry,
+  // a tapered firebox opening into the room, and a raised hearth in front.
+  function fireplaceSvg(draft) {
+    const o = draft.openings.find(op => op.kind === 'fireplace');
+    if (!o) return '';
+    const fx = o.fireplace;
+    const out = draft.footprint.y - fx.depth, inner = o.faces[1];
+    const cx = (fx.x0 + fx.x1) / 2;
+    const open = Math.min(3, fx.x1 - fx.x0 - 1.2), back = open * 0.6;
+    const backY = out + 0.45;
+    const mass = `M${n3(fx.x0)} ${n3(out)}H${n3(fx.x1)}V${n3(inner)}H${n3(cx + open / 2)}L${n3(cx + back / 2)} ${n3(backY)}` +
+      `H${n3(cx - back / 2)}L${n3(cx - open / 2)} ${n3(inner)}H${n3(fx.x0)}Z`;
+    const hearth = { x: fx.x0, y: inner, w: fx.x1 - fx.x0, h: 1.67 };
+    return `<g class="draft-fireplace">` +
+      `<defs><pattern id="fp-hatch" width="0.3" height="0.3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
+      `<path d="M0 0V0.3" stroke="${INK}" stroke-width="${W.light}"/></pattern></defs>` +
+      `<path d="${mass}" fill="url(#fp-hatch)" stroke="${INK}" stroke-width="${W.wall}"/>` +
+      `<rect x="${n3(hearth.x)}" y="${n3(hearth.y)}" width="${n3(hearth.w)}" height="${n3(hearth.h)}" fill="none" stroke="${INK}" stroke-width="${W.fine}"/>` +
+      `</g>`;
+  }
+
   function renderDraft(draft, { labels = true, areas = true } = {}) {
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const o = openingPaths(draft);
@@ -526,6 +561,7 @@
     // plan and its notes) doesn't show through. The page hides it when comparing.
     parts.push(`<rect class="draft-mask" x="${F.x}" y="${F.y}" width="${F.w}" height="${F.h}" fill="#ffffff" stroke="none"/>`);
     parts.push(`<path class="draft-wall" fill="none" stroke="${INK}" stroke-width="${W.wall}" d="${wallPaths(draft)}"/>`);
+    parts.push(fireplaceSvg(draft));
     parts.push(`<path class="draft-window" fill="none" stroke="${INK}" stroke-width="${W.fine}" d="${o.glass}"/>`);
     parts.push(`<path class="draft-door" fill="none" stroke="${INK}" stroke-width="${W.door}" d="${o.doors}"/>`);
     parts.push(`<path class="draft-swing" fill="none" stroke="${INK}" stroke-width="${W.light}" d="${o.swings}"/>`);

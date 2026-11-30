@@ -5,7 +5,7 @@
 // Stored markup document (collection "markups"):
 //   { planKey, planName, layout | null, strokes: [[x0, y0, x1, y1, ...], ...],
 //     notes: [{ n, x, y, text }], comment, status: 'open' | 'resolved' | 'declined',
-//     createdAt, response?, revisionKey? }
+//     createdAt, response?, revisionKeys?: ['plan-<id>', ...] (or a single revisionKey) }
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -83,7 +83,9 @@
     return {
       planKey: str(doc.planKey), planName: str(doc.planName), layout: doc.layout || null, strokes, notes,
       comment: str(doc.comment), status: ['open', 'resolved', 'declined'].includes(doc.status) ? doc.status : 'open',
-      createdAt: num(doc.createdAt) ? doc.createdAt : 0, response: str(doc.response), revisionKey: str(doc.revisionKey),
+      createdAt: num(doc.createdAt) ? doc.createdAt : 0, response: str(doc.response),
+      revisionKeys: [...(Array.isArray(doc.revisionKeys) ? doc.revisionKeys : []), doc.revisionKey]
+        .filter(k => typeof k === 'string' && /^plan-[A-Za-z0-9_-]+$/.test(k)).filter((k, i, a) => a.indexOf(k) === i).slice(0, 10),
     };
   }
 

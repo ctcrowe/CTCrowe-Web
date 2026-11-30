@@ -71,7 +71,8 @@ test('the hall reaches the public zone, so every private room has access', () =>
 
 test('the seeds cover every program combination', () => {
   const seen = new Set(SEEDS.map(s => generateLayout(s).summary));
-  assert.ok(seen.size >= 8, `only ${seen.size} distinct programs`);
+  // bedrooms x baths x kitchen: 2-bed/1-bath and 3-bed/1-or-2-bath, each open or separate.
+  assert.ok(seen.size >= 6, `only ${seen.size} distinct programs`);
 });
 
 test('feetInches', () => {
@@ -126,4 +127,37 @@ test('validateLayout warns about rule breaks but still returns a drawable layout
   assert.deepEqual(v.errors, []);
   assert.ok(v.layout);
   assert.ok(v.warnings.length > 0);
+});
+
+const { FIREPLACE, fireplaceRoom } = require('../js/layout-generator.js');
+
+test('every layout keeps the fireplace in a living space that spans the hearth', () => {
+  for (const seed of SEEDS) {
+    const L = generateLayout(seed);
+    assert.deepEqual(L.fixtures, [FIREPLACE]);
+    const room = fireplaceRoom(L.rooms);
+    assert.ok(room, `seed ${seed}: a wall splits the hearth`);
+    assert.ok(['living', 'kitchen-living'].includes(room.type), `seed ${seed}: fireplace opens into ${room.name}`);
+  }
+});
+
+test('requests put a room type at a point', () => {
+  const living = { types: ['living', 'kitchen-living'], x: 25.35, y: 20.6 };
+  const kitchen = { types: ['kitchen', 'kitchen-living'], x: 20.9, y: 6.3 };
+  for (const [name, require, fireplaceTypes] of [
+    ['living south', [living], ['living', 'kitchen-living', 'dining']],
+    ['kitchen north', [kitchen], undefined],
+  ]) {
+    let found = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const L = generateLayout(seed, { require, fireplaceTypes });
+      if (!L.valid) continue;
+      found++;
+      for (const req of require) {
+        const r = L.rooms.find(q => req.x >= q.x && req.x <= q.x + q.w && req.y >= q.y && req.y <= q.y + q.h);
+        assert.ok(req.types.includes(r.type), `${name} seed ${seed}: ${r.name} at the point`);
+      }
+    }
+    assert.ok(found >= 10, `${name}: only ${found} of 40 seeds met the request`);
+  }
 });

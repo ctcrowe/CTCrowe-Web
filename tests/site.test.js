@@ -94,3 +94,8 @@ for (const page of htmlFiles) {
     }
   });
 }
+
+test('the hidden attribute always hides elements (components set their own display)', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'css', 'home.css'), 'utf8');
+  assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/);
+});

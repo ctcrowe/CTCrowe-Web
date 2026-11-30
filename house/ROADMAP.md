@@ -14,6 +14,17 @@ plan it was drawn on (see the document shape in `js/plan-markup.js`). Revised pl
 in `plans/<id>` and show up as cards next to their parent ("Option 5 · Rev A"). A
 revision can be marked up again.
 
+### Revise now (in the page)
+
+On generated plans and revisions, **Revise now** sends the plan, the notes (tagged with
+the room each sits in), the strokes and the comment to Claude through the Artifact's
+`sample` capability, on the viewer's own Claude account. Claude gets a `check_layout`
+tool (`validateLayout`) to test its plan, the page checks the answer again (one
+correction round at most), then saves it to `plans/<id>` and logs the markup as
+resolved with `answeredBy: "revise-now"`. Prompt and answer checks: `js/plan-revise.js`.
+It can only rearrange rooms within the current rules; rule or code changes (like the
+fireplace anchor) still go through Claude Code.
+
 ### Processing open markups in Claude Code
 
 1. Read open markups: `ArtifactData` `query` on collection `markups` where
@@ -29,7 +40,7 @@ revision can be marked up again.
    `{ name, parentKey, layout: { footprint, rooms }, markupId, note, createdAt }`.
    `parentKey` is the markup's `planKey` (`seed-5`, `plan-seed5-rev-a`, or `existing`).
 5. Answer the markup: `ArtifactData` `update` on `markups/<id>` with
-   `{ status: "resolved", response, revisionKey: "plan-<plan id>" }`, or
+   `{ status: "resolved", response, revisionKeys: ["plan-<plan id>", ...] }`, or
    `{ status: "declined", response }` when the request can't be met (say why).
 
 Markups on the existing plan have `layout: null`. Answer those in `response`, or start a

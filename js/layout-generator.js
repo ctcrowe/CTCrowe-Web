@@ -12,6 +12,12 @@
   else root.LayoutGenerator = api;
 })(typeof self !== 'undefined' ? self : this, function () {
   const FOOTPRINT = { x: 0, y: 0, w: 47, h: 25 };
+  // The existing fireplace: a chimney on the north wall, measured from the permit
+  // drawing (x 4.5' to 9.5', projecting 1'-1 1/2" outside). Every layout keeps it,
+  // and the room in front of it must be a living space that spans the whole hearth.
+  const FIREPLACE = { type: 'fireplace', side: 'N', x0: 4.5, x1: 9.5, depth: 1.13 };
+  const HEARTH_MARGIN = 0.5; // room must extend this far past each side of the chimney
+  const FIREPLACE_ROOMS = ['living', 'kitchen-living'];
   const HALL_DEPTH = 3.5;
   const GRID = 0.5; // walls land on 6" increments
 
@@ -52,11 +58,14 @@
   }
 
   // Choose the program for a seed.
-  function pickProgram(rand) {
-    const bedrooms = rand() < 0.5 ? 2 : 3;
-    const openPlan = rand() < 0.5;
-    const baths = bedrooms === 3 && rand() < 0.5 ? 2 : 1;
-    const publicSide = rand() < 0.5 ? 'west' : 'east';
+  // `fixed` pins any of bedrooms / baths / openPlan / publicSide. Random numbers are
+  // drawn the same way either way, so a seed's other choices don't shift.
+  function pickProgram(rand, fixed = {}) {
+    const [r1, r2, r3, r4] = [rand(), rand(), rand(), rand()];
+    const bedrooms = fixed.bedrooms ?? (r1 < 0.5 ? 2 : 3);
+    const openPlan = fixed.openPlan ?? (r2 < 0.5);
+    const baths = fixed.baths ?? (bedrooms === 3 && r3 < 0.5 ? 2 : 1);
+    const publicSide = fixed.publicSide ?? (r4 < 0.5 ? 'west' : 'east');
 
     const pub = openPlan
       ? [{ type: 'kitchen-living', name: 'Kitchen / Living', target: 340 }, { type: 'dining', name: 'Dining', target: 120 }]
@@ -151,11 +160,31 @@
     return ok ? [] : ['Hall does not line up with a living space'];
   }
 
+  // The room the fireplace opens into (on the north wall, spanning the hearth).
+  function fireplaceRoom(rooms, F = FOOTPRINT) {
+    return rooms.find(r => Math.abs(r.y - F.y) < 1e-9 &&
+      r.x <= FIREPLACE.x0 - HEARTH_MARGIN + 1e-9 && r.x + r.w >= FIREPLACE.x1 + HEARTH_MARGIN - 1e-9) || null;
+  }
+
+  // Fireplace and requested-room checks. `require`: [{ types, x, y, label }] means the
+  // room containing (x, y) must be one of `types`.
+  function requirementProblems(rooms, { fireplaceTypes = FIREPLACE_ROOMS, require = [] } = {}) {
+    const out = [];
+    const fp = fireplaceRoom(rooms);
+    if (!fp) out.push('A wall splits the fireplace hearth');
+    else if (!fireplaceTypes.includes(fp.type)) out.push(`The fireplace opens into ${fp.name}, not a living space`);
+    for (const req of require) {
+      const r = rooms.find(q => req.x >= q.x && req.x <= q.x + q.w && req.y >= q.y && req.y <= q.y + q.h);
+      if (!r || !req.types.includes(r.type)) out.push(req.label || `Requested ${req.types[0]} at (${req.x}, ${req.y}) not met`);
+    }
+    return out;
+  }
+
   function attempt(program, rand) {
     const F = FOOTPRINT;
     const pubArea = sumArea(program.pub);
     const privArea = sumArea(program.north) + sumArea(program.south) + HALL_DEPTH * 22;
-    const pubW = Math.min(30, Math.max(16, snap(F.w * (pubArea / (pubArea + privArea)) * between(rand, 0.9, 1.1))));
+    const pubW = Math.min(30, Math.max(16, program.minPubW || 0, snap(F.w * (pubArea / (pubArea + privArea)) * between(rand, 0.9, 1.1))));
     const privW = F.w - pubW;
     const pubX = program.publicSide === 'west' ? F.x : F.x + privW;
     const privX = program.publicSide === 'west' ? F.x + pubW : F.x;
@@ -176,26 +205,39 @@
   }
 
   // Generate one layout. Deterministic for a given seed.
-  function generateLayout(seed, { maxAttempts = 300 } = {}) {
+  // Generate one layout. Deterministic for a given seed and options.
+  // opts.require: requested rooms at points (see requirementProblems);
+  // opts.fireplaceTypes: room types allowed in front of the fireplace;
+  // opts.program: fix parts of the program, e.g. { bedrooms: 2 }.
+  // If a program keeps failing, a new one is drawn every 40 attempts.
+  function generateLayout(seed, { maxAttempts = 400, require = [], fireplaceTypes = FIREPLACE_ROOMS, program: pinned = {} } = {}) {
     const rand = rng(seed);
-    const program = pickProgram(rand);
+    // The fireplace is at the west end, so the living spaces go there.
+    const fixed = { publicSide: 'west', ...pinned };
+    // Requested living spaces must fall inside the living zone: widen it to reach them.
+    const publicTypes = Object.keys(RULES).filter(t => RULES[t].zone === 'public');
+    const reach = Math.max(0, ...require.filter(q => q.types.every(t => publicTypes.includes(t))).map(q => snap(q.x + 1.5)));
+    const withReach = p => Object.assign(p, { minPubW: reach });
+    let program = withReach(pickProgram(rand, fixed));
     let best = null;
     for (let i = 0; i < maxAttempts; i++) {
+      if (i > 0 && i % 40 === 0) program = withReach(pickProgram(rand, fixed));
       const rooms = attempt(program, rand);
-      const problems = [...violations(rooms), ...hallProblems(rooms)];
-      if (!best || problems.length < best.problems.length) best = { rooms, problems, attempts: i + 1 };
+      const problems = [...violations(rooms), ...hallProblems(rooms), ...requirementProblems(rooms, { fireplaceTypes, require })];
+      if (!best || problems.length < best.problems.length) best = { rooms, problems, attempts: i + 1, program };
       if (!problems.length) break;
     }
-    const { bedrooms, baths, openPlan, publicSide } = program;
+    const { bedrooms, baths, openPlan, publicSide } = best.program;
     return {
       seed,
       footprint: { ...FOOTPRINT },
+      fixtures: [{ ...FIREPLACE }],
       program: { bedrooms, baths, openPlan, publicSide },
       rooms: best.rooms,
       valid: best.problems.length === 0,
       problems: best.problems,
       attempts: best.attempts,
-      summary: `${bedrooms} bed · ${baths} bath · ${openPlan ? 'open kitchen' : 'separate kitchen'} · living ${publicSide}`,
+      summary: `${bedrooms} bed · ${baths} bath · ${openPlan ? 'open kitchen' : 'separate kitchen'}`,
     };
   }
 
@@ -242,7 +284,8 @@
     if (!rooms.some(r => r.zone === 'public')) errors.push('Layout needs at least one living space');
     if (errors.length) return { layout: null, errors, warnings };
 
-    warnings.push(...violations(rooms), ...hallProblems(rooms));
+    // Any living space may take the fireplace in a revision (generated options default to the living room).
+    warnings.push(...violations(rooms), ...hallProblems(rooms), ...requirementProblems(rooms, { fireplaceTypes: ['living', 'kitchen-living', 'dining'] }));
     const hall = rooms.find(r => r.type === 'hall');
     for (const r of rooms.filter(r => r.zone === 'private' || r.zone === 'service')) {
       const sharesEdge = (Math.abs(r.y + r.h - hall.y) < E || Math.abs(r.y - (hall.y + hall.h)) < E || Math.abs(r.x + r.w - hall.x) < E || Math.abs(r.x - (hall.x + hall.w)) < E) &&
@@ -254,8 +297,8 @@
       baths: rooms.filter(r => r.type === 'bath').length,
       openPlan: rooms.some(r => r.type === 'kitchen-living'),
     };
-    return { layout: { seed: input.seed ?? null, footprint: { x: F.x, y: F.y, w: F.w, h: F.h }, program, rooms }, errors, warnings };
+    return { layout: { seed: input.seed ?? null, footprint: { x: F.x, y: F.y, w: F.w, h: F.h }, fixtures: [{ ...FIREPLACE }], program, rooms }, errors, warnings };
   }
 
-  return { FOOTPRINT, RULES, generateLayout, validateLayout, feetInches, violations };
+  return { FOOTPRINT, FIREPLACE, RULES, generateLayout, validateLayout, fireplaceRoom, feetInches, violations };
 });
