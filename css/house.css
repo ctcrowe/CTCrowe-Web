@@ -1,0 +1,56 @@
+/* House floor plan workspace (house/index.html). Builds on home.css tokens. */
+.plan-page { padding-block: 32px 48px; }
+.plan-page h1 { font-size: clamp(28px, 4vw, 44px); line-height: 1.1; letter-spacing: -0.02em; margin: 0 0 8px; }
+.plan-page .lede { color: var(--muted); margin: 0 0 24px; max-width: 64ch; }
+
+.toolbar {
+  display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+  margin-bottom: 12px; font-size: 14px;
+}
+.toolbar .group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.toolbar .label { font-family: var(--font-mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-right: 2px; }
+.tool-btn {
+  font: 500 14px/1 var(--font-sans); color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 12px; cursor: pointer; min-width: 36px;
+}
+.tool-btn:hover { border-color: var(--muted); }
+.tool-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toggle { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; user-select: none; }
+.toggle input { accent-color: var(--accent); margin: 0; }
+
+/* The drawing sheet stays white in dark mode, like paper. */
+.plan-viewer {
+  position: relative;
+  height: min(72vh, 760px); min-height: 360px;
+  background: #fff;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  overflow: hidden; touch-action: none; cursor: grab;
+}
+@media (max-width: 640px) {
+  .plan-viewer { height: auto; min-height: 0; aspect-ratio: 4 / 3; }
+}
+.plan-viewer.dragging { cursor: grabbing; }
+.plan-viewer svg { width: 100%; height: 100%; display: block; }
+.plan-viewer .loading { position: absolute; inset: 0; display: grid; place-items: center; color: #5b6670; font-family: var(--font-mono); font-size: 13px; }
+
+.readout {
+  position: absolute; left: 12px; bottom: 12px;
+  font-family: var(--font-mono); font-size: 12px; color: #1d2327;
+  background: rgba(255, 255, 255, 0.9); border: 1px solid #d9d5cc; border-radius: 6px;
+  padding: 4px 8px; pointer-events: none;
+}
+
+/* Layer visibility (classes come from tools/pdf_to_svg.py) */
+.plan-viewer.hide-plan :is(.plan-heavy, .plan-medium, .plan-fine, .plan-light, .fill) { display: none; }
+.plan-viewer.hide-site .site { display: none; }
+.plan-viewer.hide-notes .notes { display: none; }
+
+/* Grid */
+.plan-viewer #grid { display: none; }
+.plan-viewer.show-grid #grid { display: inline; }
+.plan-viewer .grid-minor { stroke: #c2502b; stroke-opacity: 0.12; stroke-width: 0.02; }
+.plan-viewer .grid-major { stroke: #c2502b; stroke-opacity: 0.3; stroke-width: 0.04; }
+
+.plan-notes { margin-top: 20px; color: var(--muted); font-size: 15px; max-width: 72ch; }
+.plan-notes code { font-family: var(--font-mono); font-size: 13px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
