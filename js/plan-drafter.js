@@ -21,7 +21,7 @@
   const INK = '#666666';
   const W = { wall: 0.158, door: 0.079, fine: 0.04, light: 0.029 };
 
-  const DOOR_WIDTH = { primary: 2.67, bedroom: 2.67, bath: 2.5, laundry: 2.5 };
+  const DOOR_WIDTH = { primary: 2.67, bedroom: 2.67, bath: 2.5, laundry: 2.5, family: 2.67 };
   const WINDOW_WIDTH = { 'kitchen-living': 6, living: 6, kitchen: 3, dining: 4, primary: 4, bedroom: 3.5, bath: 2 };
 
   const near = (a, b) => Math.abs(a - b) < EPS;
@@ -115,7 +115,8 @@
   // ── Openings ──
   // Each opening: { kind: 'door'|'cased'|'entry'|'window', orient, faces:[f0,f1], a, b,
   //   rooms: [{ id, side }], swing?: { room, side, hinge: 'a'|'b', width } }
-  function buildOpenings(rooms, F, fixtures = []) {
+  function buildOpenings(rooms, F, fixtures = [], levels = null) {
+    const stairs = fixtures.find(fx => fx.type === 'stairs');
     const openings = [];
     const hall = rooms.find(r => r.type === 'hall');
     const span = (id, side) => rooms[id].faces[side].span;
@@ -146,6 +147,38 @@
       interiorOpening(i, hall.id, 'door', a, a + width,
         { swing: { room: i, side: w.sideA, hinge: atStart ? 'a' : 'b', width } });
     });
+
+    // Lower wing (half a level down): the stair core opens into the room at the foot of
+    // the down flight; each other lower room gets a door from its neighbour in the stack.
+    const changeX = levels && levels.changeX;
+    const stair = rooms.find(r => r.type === 'stair');
+    if (changeX != null && stair && stairs) {
+      const lower = rooms.filter(r => r.x >= changeX - EPS);
+      const first = lower.find(r => sharedWall(r, stair) &&
+        Math.min(r.y + r.h, stair.y + stair.h) - Math.max(r.y, stairs.down.y0) >= 3);
+      if (first) {
+        const w = sharedWall(first, stair);
+        const [s0, s1] = commonSpan(first.id, stair.id);
+        const width = Math.min(2.67, s1 - s0 - 2 * JAMB);
+        const a = s1 - JAMB - width; // near the foot of the flight
+        interiorOpening(first.id, stair.id, 'door', a, a + width, { swing: { room: first.id, side: w.sideA, hinge: 'b', width } });
+        const done = new Set([first.id]);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const r of lower) {
+            if (done.has(r.id)) continue;
+            const from = lower.find(q => done.has(q.id) && sharedWall(r, q) && sharedWall(r, q).orient === 'h');
+            if (!from) continue;
+            const ww = sharedWall(r, from);
+            const [p0, p1] = commonSpan(r.id, from.id);
+            const dw = Math.min(DOOR_WIDTH[r.type] || 2.67, p1 - p0 - 2 * JAMB);
+            if (dw >= 2) interiorOpening(r.id, from.id, 'door', p0 + JAMB, p0 + JAMB + dw, { swing: { room: r.id, side: ww.sideA, hinge: 'a', width: dw } });
+            done.add(r.id); grew = true;
+          }
+        }
+      }
+    }
 
     // The stair opens off the hall (or a living space) at its top end.
     rooms.forEach((r, i) => {
@@ -374,7 +407,7 @@
     switch (room.type) {
       case 'primary': bed(5, 6.67, ['left', 'right']); break;
       case 'bedroom': bed(4.5, 6.25, ['right', 'left']); break;
-      case 'living': sofa(); break;
+      case 'living': case 'family': sofa(); break;
       case 'kitchen-living': counter(); sofa(); break;
       case 'kitchen': counter(); break;
       case 'dining': placeTable(ctx); break;
@@ -429,11 +462,14 @@
     });
     const hall = rooms.find(r => r.type === 'hall');
     hall.id = rooms.indexOf(hall);
-    const openings = buildOpenings(rooms, F, layout.fixtures || []);
+    const openings = buildOpenings(rooms, F, layout.fixtures || [], layout.levels || null);
     const bare = r => r.type === 'hall' || r.type === 'stair';
     rooms.forEach(r => { r.furniture = bare(r) ? [] : furnish(r, openings); });
     rooms.forEach(r => { r.label = bare(r) ? null : labelFor(r); });
-    return { seed: layout.seed, footprint: F, rooms, outside, openings };
+    const changeX = layout.levels && layout.levels.changeX;
+    if (changeX != null) rooms.forEach(r => { r.lower = r.x >= changeX - EPS; if (r.label && r.lower) r.label.area += ' · ½ LEVEL DN'; });
+    return { seed: layout.seed, footprint: F, rooms, outside, openings,
+      stairs: (layout.fixtures || []).find(fx => fx.type === 'stairs') || null };
   }
 
   // ── Rendering ──
@@ -617,37 +653,57 @@
       `</g>`;
   }
 
-  // Stair in plan: treads at 11", a direction arrow, and "UP" at the bottom step.
-  // Runs from the south wall toward the hall (the way the existing stair climbs).
+  // Stairs in plan: treads at 11" with an arrow and UP / DN for each flight. The up
+  // flight runs east to the second-floor landing; the down flight runs south to the
+  // lower wing. Flights are clipped to the stair room's interior.
   function stairSvg(draft) {
-    const out = [];
-    for (const r of draft.rooms.filter(q => q.type === 'stair')) {
-      const I = r.interior, TREAD = 11 / 12;
-      const top = I.y0 + 1.25; // landing at the hall end
-      let d = '';
-      for (let y = I.y1 - TREAD; y > top; y -= TREAD) d += line(I.x0, y, I.x1, y);
-      const cx = (I.x0 + I.x1) / 2;
-      d += line(cx, I.y1 - 0.4, cx, top + 0.2) + line(cx - 0.35, top + 0.75, cx, top + 0.2) + line(cx + 0.35, top + 0.75, cx, top + 0.2);
-      out.push(`<path class="draft-stair" fill="none" stroke="${INK}" stroke-width="${W.fine}" d="${d}"/>` +
-        `<text class="draft-stair-up" x="${n3(cx)}" y="${n3(I.y1 - 0.5)}" font-size="0.8" font-style="italic" text-anchor="middle" fill="#000" font-family="'Arial Narrow', Arial, sans-serif">UP</text>`);
-    }
-    return out.join('');
+    const st = draft.stairs, room = draft.rooms.find(q => q.type === 'stair');
+    if (!st || !room) return '';
+    const I = room.interior, TREAD = 11 / 12;
+    const clip = f => ({ x0: Math.max(f.x0, I.x0), x1: Math.min(f.x1, I.x1), y0: Math.max(f.y0, I.y0), y1: Math.min(f.y1, I.y1) });
+    const up = clip(st.up), dn = clip(st.down);
+    let d = '';
+    // Up flight: risers across the band, run west to east; outline the flight.
+    d += `M${n3(up.x0)} ${n3(up.y0)}H${n3(up.x1)}M${n3(up.x0)} ${n3(up.y1)}H${n3(up.x1)}`;
+    for (let x = up.x0 + 0.6; x < up.x1 - 0.1; x += TREAD) d += line(x, up.y0, x, up.y1);
+    const uy = (up.y0 + up.y1) / 2;
+    d += line(up.x0 + 0.3, uy, up.x1 - 0.3, uy) + line(up.x1 - 0.85, uy - 0.35, up.x1 - 0.3, uy) + line(up.x1 - 0.85, uy + 0.35, up.x1 - 0.3, uy);
+    // Down flight: treads across, run north to south.
+    d += `M${n3(dn.x0)} ${n3(dn.y0)}V${n3(dn.y1)}M${n3(dn.x1)} ${n3(dn.y0)}V${n3(dn.y1)}`;
+    for (let y = dn.y0 + 0.4; y < dn.y1 - 0.1; y += TREAD) d += line(dn.x0, y, dn.x1, y);
+    const dx = (dn.x0 + dn.x1) / 2;
+    d += line(dx, dn.y0 + 0.3, dx, dn.y1 - 0.3) + line(dx - 0.35, dn.y1 - 0.85, dx, dn.y1 - 0.3) + line(dx + 0.35, dn.y1 - 0.85, dx, dn.y1 - 0.3);
+    const txt = (x, y, t, anchor = 'middle') => `<text class="draft-stair-up" x="${n3(x)}" y="${n3(y)}" font-size="0.75" font-style="italic" text-anchor="${anchor}" fill="#000" font-family="'Arial Narrow', Arial, sans-serif">${t}</text>`;
+    return `<path class="draft-stair" fill="none" stroke="${INK}" stroke-width="${W.fine}" d="${d}"/>` +
+      txt(up.x0 + 0.35, uy - 0.45, 'UP', 'start') + txt(dx + 0.15, dn.y0 - 0.2 + 1.2, 'DN', 'start');
   }
 
+  const feetIn = ft => { const i = Math.round(ft * 12); return i % 12 ? `${Math.floor(i / 12)}'-${i % 12}"` : `${i / 12}'`; };
+
   // The floor above, drawn the usual way for "above": dashed outlines and labels.
-  // upper: { footprint, rooms: [{ name, x, y, w, h, type }], stairTop }
+  // upper: { footprint, rooms: [{ name, x, y, w, h, type }], doors: [{ x0, x1, y, into, hinge }] }
   function renderUpper(upper) {
     if (!upper) return '';
     const dash = 'stroke-dasharray="0.6 0.35"';
     let d = '';
     for (const r of upper.rooms) d += `M${n3(r.x)} ${n3(r.y)}h${n3(r.w)}v${n3(r.h)}h${n3(-r.w)}Z`;
+    // Door swings: a leaf and a quarter arc, swinging into the room on the `into` side.
+    let doors = '';
+    for (const dr of upper.doors || []) {
+      const w = dr.x1 - dr.x0, dir = dr.into === 'N' ? -1 : 1;
+      const hx = dr.hinge === 'a' ? dr.x0 : dr.x1, ox = dr.hinge === 'a' ? dr.x1 : dr.x0;
+      const tipY = dr.y + dir * w;
+      const sweep = ((ox - hx) * (tipY - dr.y) - 0) > 0 ? 1 : 0;
+      doors += `M${n3(hx)} ${n3(dr.y)}V${n3(tipY)}M${n3(ox)} ${n3(dr.y)}A${n3(w)} ${n3(w)} 0 0 ${sweep} ${n3(hx)} ${n3(tipY)}`;
+    }
     const F = upper.footprint;
     const out = [`<g class="upper-floor">`,
       `<path d="M${n3(F.x)} ${n3(F.y)}h${n3(F.w)}v${n3(F.h)}h${n3(-F.w)}Z" fill="none" stroke="#2f5d8a" stroke-width="0.12" ${dash}/>`,
-      `<path d="${d}" fill="none" stroke="#2f5d8a" stroke-width="0.05" ${dash}/>`];
-    for (const r of upper.rooms.filter(q => q.type !== 'hall')) {
+      `<path d="${d}" fill="none" stroke="#2f5d8a" stroke-width="0.05" ${dash}/>`,
+      doors ? `<path class="upper-doors" d="${doors}" fill="none" stroke="#2f5d8a" stroke-width="0.035" ${dash}/>` : ''];
+    for (const r of upper.rooms.filter(q => q.type === 'bedroom')) {
       out.push(`<text x="${n3(r.x + r.w / 2)}" y="${n3(r.y + r.h / 2 - 0.2)}" font-size="0.85" font-style="italic" text-anchor="middle" fill="#2f5d8a" font-family="'Arial Narrow', Arial, sans-serif">${r.name.toUpperCase().replace(/[&<>"]/g, '')}</text>` +
-        `<text x="${n3(r.x + r.w / 2)}" y="${n3(r.y + r.h / 2 + 0.8)}" font-size="0.65" font-style="italic" text-anchor="middle" fill="#2f5d8a" font-family="'Arial Narrow', Arial, sans-serif">≈${r.w}' × ${r.h}'${upper.approximate ? ' (APPROX.)' : ''}</text>`);
+        `<text x="${n3(r.x + r.w / 2)}" y="${n3(r.y + r.h / 2 + 0.8)}" font-size="0.65" font-style="italic" text-anchor="middle" fill="#2f5d8a" font-family="'Arial Narrow', Arial, sans-serif">≈${feetIn(r.w)} × ${feetIn(r.h)}${upper.approximate ? ' (APPROX.)' : ''}</text>`);
     }
     out.push(`<text x="${n3(F.x + F.w - 0.4)}" y="${n3(F.y + F.h - 0.4)}" font-size="0.7" font-style="italic" text-anchor="end" fill="#2f5d8a" font-family="'Arial Narrow', Arial, sans-serif">SECOND FLOOR ABOVE</text>`);
     out.push('</g>');

@@ -11,12 +11,17 @@ Revise now never changes it; a markup asking for more room gets an explanation i
 ## Fixed elements
 
 - **Fireplace** on the north wall (x 4.5' to 9.5'): the room in front is a living space.
-- **Interior stair** to the second floor (x 32' to 35.5', from the south wall, at least
-  11' long): a room of type `stair` in every layout, opening off the hall.
-  `validateLayout` rejects moving it unless `{ allowStairMove: true }`.
-- **Second floor** (from the owner's note): two bedrooms of about 10' x 11' over the
-  northeast (`UPPER` in `js/layout-generator.js`), shown dashed on every plan. The
-  positions are an estimate; correct them when the owner marks them up.
+- **Split level:** east of x = 37.5' is the lower wing, half a story down, with the
+  second floor above it. No room crosses that line (`LEVEL_X`).
+- **Stair core** (x 32' to 37.5', y 11' to 25'): the flight UP runs east to the
+  second-floor landing; the flight DOWN runs south to the lower wing. Fixed in every
+  layout; `validateLayout` rejects moving it unless `{ allowStairMove: true }`.
+- **Main-floor hall** (y 11' to 16'): reaches both flights and the living spaces.
+- **Lower wing:** rooms stacked north to south, entered at the foot of the stair
+  down. Walk-through rule: through a family room, or a bedroom only to its own bath.
+- **Second floor** (from the owner's sketch): over the east end from x 37.5', a bedroom
+  at each end and a landing band between (`UPPER`). Drawn dashed (Upstairs layer).
+  Open questions: the small space mid-landing, and the second door into each bedroom.
 
 ## Marking up plans (built, v3)
 

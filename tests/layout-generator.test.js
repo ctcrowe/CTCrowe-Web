@@ -54,7 +54,8 @@ test('program matches the summary and every room meets its minimums', () => {
   }
 });
 
-test('the hall reaches the public zone, so every private room has access', () => {
+test('the hall reaches the public zone; main-floor rooms are on the hall, lower-wing rooms chain from the stair down', () => {
+  const { LEVEL_X: LX } = require('../js/layout-generator.js');
   for (const seed of SEEDS) {
     const L = generateLayout(seed);
     const hall = L.rooms.find(r => r.type === 'hall');
@@ -62,7 +63,7 @@ test('the hall reaches the public zone, so every private room has access', () =>
     const pubMinX = Math.min(...pub.map(r => r.x)), pubMaxX = Math.max(...pub.map(r => r.x + r.w));
     const touches = Math.abs(hall.x - pubMaxX) < 1e-9 || Math.abs(hall.x + hall.w - pubMinX) < 1e-9;
     assert.ok(touches, `seed ${seed}: hall does not meet the public zone`);
-    for (const r of L.rooms.filter(r => r.zone === 'private' || r.zone === 'service')) {
+    for (const r of L.rooms.filter(r => (r.zone === 'private' || r.zone === 'service') && r.x < LX - 1e-9)) {
       const sharesEdge = Math.abs(r.y + r.h - hall.y) < 1e-9 || Math.abs(r.y - (hall.y + hall.h)) < 1e-9;
       assert.ok(sharesEdge, `seed ${seed}: ${r.name} is not on the hall`);
     }
@@ -134,7 +135,7 @@ const { FIREPLACE, fireplaceRoom } = require('../js/layout-generator.js');
 test('every layout keeps the fireplace in a living space that spans the hearth', () => {
   for (const seed of SEEDS) {
     const L = generateLayout(seed);
-    assert.deepEqual(L.fixtures, [FIREPLACE]);
+    assert.deepEqual(L.fixtures[0], FIREPLACE);
     const room = fireplaceRoom(L.rooms);
     assert.ok(room, `seed ${seed}: a wall splits the hearth`);
     assert.ok(['living', 'kitchen-living'].includes(room.type), `seed ${seed}: fireplace opens into ${room.name}`);
@@ -190,33 +191,50 @@ test('validateLayout rejects footprint changes unless explicitly allowed', () =>
 
 const { STAIR, UPPER } = require('../js/layout-generator.js');
 
-test('every layout keeps the stair to the second floor in place, opening off the hall', () => {
+test('split level: the stair core stays put, the hall reaches it, and no room crosses the level change', () => {
+  const { LEVEL_X: LX, MAIN_HALL } = require('../js/layout-generator.js');
   for (const seed of SEEDS) {
     const L = generateLayout(seed);
     const st = L.rooms.filter(r => r.type === 'stair');
     assert.equal(st.length, 1, `seed ${seed}`);
-    assert.equal(st[0].x, STAIR.x);
-    assert.equal(st[0].w, STAIR.w);
-    assert.equal(st[0].y + st[0].h, FOOTPRINT.y + FOOTPRINT.h, `seed ${seed}: stair reaches the south wall`);
-    assert.ok(st[0].h >= STAIR.minLength, `seed ${seed}: stair only ${st[0].h}' long`);
+    for (const k of ['x', 'y', 'w', 'h']) assert.equal(st[0][k], STAIR[k], `seed ${seed}: stair ${k}`);
     const hall = L.rooms.find(r => r.type === 'hall');
-    assert.equal(hall.y + hall.h, st[0].y, `seed ${seed}: stair does not start at the hall`);
+    assert.equal(hall.y, MAIN_HALL.y);
+    assert.equal(hall.x + hall.w, STAIR.x, `seed ${seed}: hall does not reach the stairs`);
+    for (const r of L.rooms) assert.ok(!(r.x < LX - 1e-9 && r.x + r.w > LX + 1e-9), `seed ${seed}: ${r.name} crosses the level change`);
+    assert.ok(L.rooms.some(r => r.x >= LX - 1e-9 && r.type !== 'outside'), `seed ${seed}: lower wing is empty`);
     assert.match(L.summary, /\+ 2 up/);
+  }
+});
+
+test('lower wing: never walk through a bath or laundry, and a bedroom only to its own bath', () => {
+  const { LEVEL_X: LX } = require('../js/layout-generator.js');
+  for (const seed of SEEDS) {
+    const lower = generateLayout(seed).rooms.filter(r => r.x >= LX - 1e-9).sort((a, b) => b.y - a.y);
+    for (let i = 0; i + 1 < lower.length; i++) {
+      const ok = lower[i].type === 'family' || (['bedroom', 'primary'].includes(lower[i].type) && lower[i + 1].type === 'bath');
+      assert.ok(ok, `seed ${seed}: walk through ${lower[i].name} to ${lower[i + 1].name}`);
+    }
   }
 });
 
 test('validateLayout rejects a moved or missing stair', () => {
   const L = generateLayout(3);
   const moved = { ...L, rooms: L.rooms.map(r => (r.type === 'stair' ? { ...r, type: 'laundry', name: 'Laundry 2' } : r)) };
-  assert.match(validateLayout(moved).errors.join(), /stair to the second floor/);
-  assert.ok(!/stair to the second floor/.test(validateLayout(moved, { allowStairMove: true }).errors.join()));
+  assert.match(validateLayout(moved).errors.join(), /stairs .* must stay in place/);
+  assert.ok(!/must stay in place/.test(validateLayout(moved, { allowStairMove: true }).errors.join()));
 });
 
-test('the upper floor holds the two bedrooms from the owner\'s note', () => {
+test('the upper floor follows the owner\'s sketch: two bedrooms of about 10\' x 11\'', () => {
   const beds = UPPER.rooms.filter(r => r.type === 'bedroom');
   assert.equal(beds.length, 2);
-  for (const b of beds) { assert.equal(Math.min(b.w, b.h), 10); assert.equal(Math.max(b.w, b.h), 11); }
-  // The stair arrives on the landing.
-  const landing = UPPER.rooms.find(r => r.type === 'hall');
-  assert.ok(UPPER.stairTop.x >= landing.x && UPPER.stairTop.x + UPPER.stairTop.w <= landing.x + landing.w);
+  for (const b of beds) {
+    assert.ok(Math.abs(Math.min(b.w, b.h) - 10) <= 1 && Math.abs(Math.max(b.w, b.h) - 11) <= 1, `${b.w} x ${b.h}`);
+  }
+  // Rooms tile the upper footprint, which sits inside the house footprint.
+  const F = UPPER.footprint;
+  assert.equal(UPPER.rooms.reduce((s, r) => s + r.w * r.h, 0), F.w * F.h);
+  assert.ok(F.x >= 0 && F.x + F.w <= FOOTPRINT.w && F.y >= 0 && F.y + F.h <= FOOTPRINT.h);
+  // Each door sits on a bedroom wall.
+  for (const d of UPPER.doors) assert.ok(beds.some(b => d.y === b.y || d.y === b.y + b.h), `door at y ${d.y}`);
 });

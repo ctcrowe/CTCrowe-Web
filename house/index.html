@@ -26,7 +26,7 @@
   <main class="wrap plan-page">
     <p class="eyebrow">House projects</p>
     <h1>1603 Parker St</h1>
-    <p class="lede">Layout options for the house. Each generated option fits a room program into the existing footprint (47' × 25', less the exterior stair corner) from a seed. The footprint and the stair to the second floor stay locked; the upstairs (2 bedrooms) is shown dashed. Pick a card to see it on the site.</p>
+    <p class="lede">Layout options for the house. Each generated option fits a room program into the existing footprint (47' × 25', less the exterior stair corner) from a seed. The footprint and the stair to the second floor stay locked; the east wing is half a level down, and the upstairs (2 bedrooms, from your sketch) can be shown dashed with the Upstairs layer. Pick a card to see it on the site.</p>
 
     <div class="selected-head">
       <div>
@@ -47,7 +47,7 @@
         <span class="label">Layers</span>
         <label class="toggle"><input type="checkbox" id="layer-layout" data-layer="layout" checked> Layout</label>
         <label class="toggle"><input type="checkbox" id="layer-plan" data-layer="plan" checked> Existing</label>
-        <label class="toggle"><input type="checkbox" id="layer-upper" data-layer="upper" checked> Upstairs</label>
+        <label class="toggle"><input type="checkbox" id="layer-upper" data-layer="upper"> Upstairs</label>
         <label class="toggle"><input type="checkbox" id="layer-site" data-layer="site" checked> Site</label>
         <label class="toggle"><input type="checkbox" id="layer-notes" data-layer="notes" checked> Notes</label>
         <label class="toggle"><input type="checkbox" id="grid-toggle"> Grid</label>
@@ -643,6 +643,7 @@
       upperLayer.id = 'upper-layer';
       upperLayer.innerHTML = PlanDrafter.renderUpper(G.UPPER);
       viewer.svg.append(upperLayer);
+      viewer.setLayer('upper', false); // off by default: its labels sit over the lower wing's
 
       // ── Markup ──
       const markupLayer = document.createElementNS(SVG_NS, 'g');

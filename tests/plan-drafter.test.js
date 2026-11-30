@@ -7,10 +7,10 @@ const SEEDS = Array.from({ length: 200 }, (_, i) => i + 1);
 const drafts = SEEDS.map(s => draftLayout(generateLayout(s)));
 const EPS = 1e-6;
 
-test('every bedroom, bath and laundry has one door, from the hall', () => {
+test('every main-floor bedroom, bath and laundry has one door, from the hall', () => {
   for (const d of drafts) {
     const hall = d.rooms.find(r => r.type === 'hall');
-    for (const r of d.rooms.filter(r => r.zone === 'private' || r.zone === 'service')) {
+    for (const r of d.rooms.filter(r => (r.zone === 'private' || r.zone === 'service') && !r.lower)) {
       const doors = d.openings.filter(o => o.kind === 'door' && o.rooms.some(x => x.id === r.id));
       assert.equal(doors.length, 1, `seed ${d.seed}: ${r.name} has ${doors.length} doors`);
       assert.ok(doors[0].rooms.some(x => x.id === hall.id), `seed ${d.seed}: ${r.name} door is not on the hall`);
@@ -171,4 +171,21 @@ test('the stair is drafted with treads and UP, and the upstairs renders dashed',
   assert.match(up, /stroke-dasharray/);
   assert.match(up, /SECOND FLOOR ABOVE/);
   assert.ok(!/NaN|undefined/.test(up));
+});
+
+test('lower-wing rooms open from the foot of the stair down or from the room next to them', () => {
+  for (const d of drafts) {
+    const stair = d.rooms.find(r => r.type === 'stair');
+    for (const r of d.rooms.filter(q => q.lower)) {
+      const doors = d.openings.filter(o => o.kind === 'door' && o.rooms.some(x => x.id === r.id));
+      assert.ok(doors.length >= 1, `seed ${d.seed}: ${r.name} has no door`);
+      for (const o of doors) {
+        const other = o.rooms.find(x => x.id !== r.id).id;
+        assert.ok(other === stair.id || d.rooms[other].lower, `seed ${d.seed}: ${r.name} opens onto the main floor`);
+      }
+    }
+  }
+  const svg = renderDraft(drafts[0]);
+  assert.match(svg, />DN</);
+  assert.match(svg, /½ LEVEL DN/);
 });

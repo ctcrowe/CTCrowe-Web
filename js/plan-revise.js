@@ -35,11 +35,14 @@
       '- Allowed room types (use these exact strings), with minimum sizes:',
       ...lines,
       '  - "hall": exactly one, at least 3 ft wide.',
-      '- Every room of type primary, bedroom, bath or laundry must share at least 3 ft of wall with the hall (that wall gets its door).',
+      '- On the main floor (west of x = 37.5), every room of type primary, bedroom, bath or laundry must share at least 3 ft of wall with the hall (that wall gets its door).',
       '- The hall must share at least 3 ft of wall with one room of type living, kitchen-living, kitchen or dining.',
       `- The fireplace is fixed on the north wall (y = 0) from x ${FIREPLACE.x0} to ${FIREPLACE.x1}. The room in front of it must be of type living, kitchen-living or dining, must touch y = 0, and must span at least x ${FIREPLACE.x0 - 0.5} to ${FIREPLACE.x1 + 0.5}.`,
       '- Room names must be unique (for example "Bedroom 2", "Bath 1").',
-      '- The room of type "stair" is the stair to the second floor: keep its x and width exactly, keep it running from the south wall, and keep its north end on the hall. It must stay at least 11 ft long.',
+      '- The house is a split level. Rooms east of x = 37.5 are the lower wing, half a story down (under the second floor). No room may cross x = 37.5.',
+      '- The room of type "stair" holds the flight up to the second floor and the flight down to the lower wing: keep it exactly as it is in the current plan. The hall must keep sharing its west wall.',
+      '- Lower-wing rooms are reached from the foot of the stair down (the east wall of the stair room, from y 16 south) and then through each other, stacked north to south. You may walk through a family room, or through a bedroom only to reach its own bath; never through a bath or laundry.',
+      '- The "family" type (family room, at least 8.5 ft wide) may only be used in the lower wing.',
       '- THE FOOTPRINT IS LOCKED. Do not change the outside dimensions. The room of type "outside" (the exterior stair corner) is not part of the house: keep it exactly as it is in the current plan. If the markup asks for something that would change the footprint, do not do it; explain in "unmet".',
     ].join('\n');
   }

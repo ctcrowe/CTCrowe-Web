@@ -17,22 +17,41 @@
   // this outline, and validateLayout rejects changes unless allowFootprintChange.
   const FOOTPRINT = { x: 0, y: 0, w: 47, h: 25 };
   const NOTCH = { type: 'outside', name: 'Exterior stair', x: 0, y: 13, w: 7.5, h: 12 };
-  // The interior stair up to the second floor, measured from the permit drawing: 2'-10"
-  // treads between walls at x 32' and 35.5', rising north from the south wall to about
-  // y = 14'. Fixed in every layout so the upstairs stays reachable. Its room runs from
-  // the hall to the south wall (at least 11' long; extra length is landing).
-  const STAIR = { type: 'stair', name: 'Stair', x: 32, w: 3.5, minLength: 11 };
-  // The second floor, from the owner's note: two bedrooms of about 10' x 11' over the
-  // northeast, reached by the stair. Positions are approximate until marked up.
+  // The house is a split level. East of x = 37.5' is the lower wing, half a story down,
+  // with the second floor above it. No room may cross that line.
+  const LEVEL_X = 37.5;
+  // The stair core, from the permit drawing and the owner: a short flight UP runs east
+  // from x 32' to the second-floor landing (y 11' to 14.5'), and a flight DOWN runs south
+  // between x 32' and 35.5' to the lower wing. Fixed in every layout.
+  const STAIR = {
+    type: 'stair', name: 'Stairs', x: 32, y: 11, w: 5.5, h: 14,
+    up: { x0: 32, x1: 37.5, y0: 11, y1: 14.5 },
+    down: { x0: 32, x1: 35.5, y0: 16, y1: 24.5 },
+  };
+  // The main-floor hall: a band that reaches both flights and the living spaces.
+  const MAIN_HALL = { y: 11, h: 5 };
+  // The second floor, from the owner's sketch (markup of 2026-11-29), snapped to 6":
+  // over the east end of the house (x 37.5' to the east wall, full depth), a bedroom
+  // at each end, and a 3'-6" landing band between them split by two short partitions.
+  // Doors: two into each bedroom off the landing. Approximate (hand sketch).
   const UPPER = {
     approximate: true,
-    footprint: { x: 27, y: 0, w: 20, h: 14.5 },
+    source: 'owner sketch',
+    footprint: { x: 37.5, y: 0, w: 9.5, h: 25 },
     rooms: [
-      { type: 'bedroom', name: 'Bedroom (up)', x: 27, y: 0, w: 10, h: 11 },
-      { type: 'bedroom', name: 'Bedroom (up)', x: 37, y: 0, w: 10, h: 11 },
-      { type: 'hall', name: 'Landing', x: 27, y: 11, w: 20, h: 3.5 },
+      { type: 'bedroom', name: 'Bedroom (up)', x: 37.5, y: 0, w: 9.5, h: 11 },
+      { type: 'hall', name: 'Landing', x: 37.5, y: 11, w: 3.5, h: 3.5 },
+      { type: 'unknown', name: '', x: 41, y: 11, w: 2.5, h: 3.5 },
+      { type: 'hall', name: 'Landing', x: 43.5, y: 11, w: 3.5, h: 3.5 },
+      { type: 'bedroom', name: 'Bedroom (up)', x: 37.5, y: 14.5, w: 9.5, h: 10.5 },
     ],
-    stairTop: { x: 32, y: 14.5, w: 3.5 },
+    // Door openings on the bedroom walls; `into` is the side the door swings toward.
+    doors: [
+      { x0: 38, x1: 40.5, y: 11, into: 'N', hinge: 'a' },
+      { x0: 44, x1: 45.5, y: 11, into: 'N', hinge: 'b' },
+      { x0: 38, x1: 40.5, y: 14.5, into: 'S', hinge: 'a' },
+      { x0: 41.5, x1: 43, y: 14.5, into: 'S', hinge: 'b' },
+    ],
   };
   const UPPER_BEDROOMS = UPPER.rooms.filter(r => r.type === 'bedroom').length;
   // The existing fireplace: a chimney on the north wall, measured from the permit
@@ -56,7 +75,8 @@
     laundry:  { minSide: 5,  minArea: 25,  zone: 'service' },
     hall:     { minSide: 3,  minArea: 0,   zone: 'circulation' },
     outside:  { minSide: 0,  minArea: 0,   zone: 'outside' },     // the stair corner: not part of the house
-    stair:    { minSide: 3,  minArea: 0,   zone: 'circulation' }, // the fixed interior stair
+    stair:    { minSide: 3,  minArea: 0,   zone: 'circulation' }, // the fixed stair core
+    family:   { minSide: 8.5, minArea: 90, zone: 'private' },     // lower-wing family room
   };
 
   function rng(seed) {
@@ -104,8 +124,10 @@
     }
     for (let i = 1; i <= baths; i++) (i === 1 ? south : north).push({ type: 'bath', name: baths > 1 ? `Bath ${i}` : 'Bath', target: 50 });
     south.push({ type: 'laundry', name: 'Laundry', target: 35 });
+    const family = fixed.family ?? (rand() < 0.5);
+    if (family) south.push({ type: 'family', name: 'Family room', target: 140, lowerOnly: true });
 
-    return { bedrooms, baths, openPlan, publicSide, pub, north, south };
+    return { bedrooms, baths, openPlan, publicSide, family, pub, north, south };
   }
 
   const ceilG = v => Math.ceil(v / GRID - 1e-9) * GRID;
@@ -185,6 +207,43 @@
     return ok ? [] : ['Hall does not line up with a living space'];
   }
 
+  // Access problems: main-floor bedrooms, baths and laundry need a wall on the hall;
+  // lower-wing rooms need a chain of shared walls back to the foot of the stair down.
+  function accessProblems(rooms) {
+    const out = [];
+    const E = 1e-9;
+    const hall = rooms.find(r => r.type === 'hall');
+    const overlap = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0);
+    for (const r of rooms) {
+      if (r.x < LEVEL_X - E && r.x + r.w > LEVEL_X + E) out.push(`${r.name} crosses the half-level change at 37'-6"`);
+    }
+    const lower = rooms.filter(r => r.x >= LEVEL_X - E && r.type !== 'outside');
+    for (const r of rooms.filter(q => (RULES[q.type].zone === 'private' || RULES[q.type].zone === 'service') && !lower.includes(q))) {
+      const onHall = hall && (Math.abs(r.y + r.h - hall.y) < E || Math.abs(r.y - (hall.y + hall.h)) < E) && overlap(r.x, r.x + r.w, hall.x, hall.x + hall.w) > 2;
+      if (!onHall) out.push(`${r.name} has no wall on the hall`);
+    }
+    // Lower wing: start from rooms on the stair core's east wall below the up flight.
+    const reached = new Set(lower.filter(r => Math.abs(r.x - LEVEL_X) < E && overlap(r.y, r.y + r.h, STAIR.down.y0, STAIR.y + STAIR.h) >= 3));
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const r of lower) {
+        if (reached.has(r)) continue;
+        if ([...reached].some(q => (Math.abs(q.y + q.h - r.y) < E || Math.abs(r.y + r.h - q.y) < E) && overlap(q.x, q.x + q.w, r.x, r.x + r.w) >= 3)) { reached.add(r); grew = true; }
+      }
+    }
+    for (const r of lower) if (!reached.has(r)) out.push(`${r.name} (lower wing) can't be reached from the stair down`);
+    // Lower rooms are stacked, so you walk through each to reach the next one north.
+    // A family room can be walked through; a bedroom only to reach its own bath.
+    const stack = [...lower].sort((a, b) => b.y - a.y);
+    for (let i = 0; i + 1 < stack.length; i++) {
+      const pass = stack[i], next = stack[i + 1];
+      const ok = pass.type === 'family' || ((pass.type === 'bedroom' || pass.type === 'primary') && next.type === 'bath');
+      if (!ok) out.push(`You'd walk through ${pass.name} to reach ${next.name}`);
+    }
+    return out;
+  }
+
   // The room the fireplace opens into (on the north wall, spanning the hearth).
   function fireplaceRoom(rooms, F = FOOTPRINT) {
     return rooms.find(r => Math.abs(r.y - F.y) < 1e-9 &&
@@ -233,46 +292,61 @@
     splitRooms(south, pub.slice(k), rand, rooms);
     rooms.push({ ...NOTCH, target: 0 });
 
-    // Private zone: a band of rooms along the north, the hall, then the fixed stair
-    // running from the hall to the south wall with rooms either side of it. The hall
-    // must end where the stair can still be 11' long, and every room touches the hall.
-    const hallBottomMax = F.y + F.h - STAIR.minLength;
-    const northH = snap(between(rand, 9, hallBottomMax - HALL_DEPTH - F.y));
-    const hallBottom = F.y + northH + HALL_DEPTH;
-    rooms.push({ type: 'hall', name: 'Hall', target: 0, x: privX, y: F.y + northH, w: privW, h: HALL_DEPTH });
-    rooms.push({ ...STAIR, target: 0, y: hallBottom, h: F.y + F.h - hallBottom });
-    const southH = F.y + F.h - hallBottom;
+    // Main floor, private side: a band of rooms along the north (over to the level
+    // change), the hall reaching both stair flights, and rooms south of the hall west of
+    // the stairs. Lower wing: rooms stacked north to south, reached from the stair down.
+    const hallTop = F.y + MAIN_HALL.y, hallBot = hallTop + MAIN_HALL.h;
+    rooms.push({ type: 'hall', name: 'Hall', target: 0, x: privX, y: hallTop, w: STAIR.x - privX, h: MAIN_HALL.h });
+    rooms.push({ type: STAIR.type, name: STAIR.name, target: 0, x: STAIR.x, y: STAIR.y, w: STAIR.w, h: STAIR.h });
     const regions = [
-      { x: privX, y: F.y, w: privW, h: northH },
-      { x: privX, y: hallBottom, w: STAIR.x - privX, h: southH },
-      { x: STAIR.x + STAIR.w, y: hallBottom, w: F.x + F.w - STAIR.x - STAIR.w, h: southH },
-    ].filter(g => g.w > 0.01);
-    // Deal the bedrooms, baths and laundry into the three areas: each area gets at
-    // least one room, rooms only go where they're deep enough, and the widths add up.
-    const pool = shuffle([...program.north, ...program.south], rand);
+      { x: privX, y: F.y, w: LEVEL_X - privX, h: hallTop - F.y, cut: 'x' },
+      { x: privX, y: hallBot, w: STAIR.x - privX, h: F.y + F.h - hallBot, cut: 'x' },
+      { x: LEVEL_X, y: F.y, w: F.x + F.w - LEVEL_X, h: F.h, cut: 'y', lower: true },
+    ];
+    // Depth: the fixed side every room in the area shares; length: what the rooms divide.
+    const depth = g => (g.cut === 'x' ? g.h : g.w), length = g => (g.cut === 'x' ? g.w : g.h);
+    // Deal the bedrooms, baths, laundry and family room into the areas: each area gets at
+    // least one room, rooms go only where they're deep enough (the family room only to
+    // the lower wing), and the lengths add up.
+    let pool = shuffle([...program.north, ...program.south], rand);
+    const canHold = type => regions.some(g => RULES[type].minSide <= depth(g) + 1e-9 && length(g) * depth(g) >= RULES[type].minArea);
+    if (!canHold('primary')) pool = pool.map(r => (r.type === 'primary' ? { ...r, type: 'bedroom', name: 'Bedroom 1' } : r));
     // Of several valid deals, keep the one whose rooms best fill each area at their
     // intended sizes (so a laundry doesn't end up alone in a bedroom-sized space).
     let groups = null, bestFit = Infinity;
-    for (let t = 0; t < 40; t++) {
+    for (let t = 0; t < 60; t++) {
       const g = regions.map(() => []);
       let ok = true;
       for (const room of pool) {
-        const fits = regions.map((r, i) => (RULES[room.type].minSide <= r.h + 1e-9 ? i : -1)).filter(i => i >= 0);
+        const fits = regions.map((r, i) => (RULES[room.type].minSide <= depth(r) + 1e-9 && (!room.lowerOnly || r.lower) ? i : -1)).filter(i => i >= 0);
         if (!fits.length) { ok = false; break; }
-        const total = fits.reduce((t2, i) => t2 + regions[i].w, 0);
+        const total = fits.reduce((t2, i) => t2 + length(regions[i]), 0);
         let pick = rand() * total, idx = fits[0];
-        for (const i of fits) { pick -= regions[i].w; if (pick <= 0) { idx = i; break; } }
+        for (const i of fits) { pick -= length(regions[i]); if (pick <= 0) { idx = i; break; } }
         g[idx].push(room);
       }
-      if (!ok || !g.every((list, i) => list.length && list.reduce((w, r) => w + RULES[r.type].minSide, 0) <= regions[i].w + 1e-9)) continue;
+      if (!ok || !g.every((list, i) => list.length && list.reduce((w, r) => w + RULES[r.type].minSide, 0) <= length(regions[i]) + 1e-9)) continue;
+      // Lower wing: stack north to south as baths/laundry, bedrooms, family room, so
+      // the rooms you walk through are the ones that allow it; skip deals that can't.
+      const RANK = { bath: 0, laundry: 0, bedroom: 1, primary: 1, family: 2 };
+      let stackOk = true;
+      regions.forEach((r, i) => {
+        if (!r.lower) return;
+        g[i].sort((p, q) => RANK[p.type] - RANK[q.type]);
+        for (let j = g[i].length - 1; j > 0; j--) {
+          const pass = g[i][j], next = g[i][j - 1];
+          if (!(pass.type === 'family' || ((pass.type === 'bedroom' || pass.type === 'primary') && next.type === 'bath'))) stackOk = false;
+        }
+      });
+      if (!stackOk) continue;
       const fit = g.reduce((sum, list, i) => {
-        const want = list.reduce((w, r) => w + r.target / regions[i].h, 0);
-        return sum + Math.abs(want - regions[i].w) / regions[i].w;
+        const want = list.reduce((w, r) => w + r.target / depth(regions[i]), 0);
+        return sum + Math.abs(want - length(regions[i])) / length(regions[i]);
       }, 0) + rand() * 0.1;
       if (fit < bestFit) { bestFit = fit; groups = g; }
     }
     if (!groups) groups = regions.map((_, i) => (i === 0 ? pool : []));
-    regions.forEach((r, i) => { if (groups[i].length) splitRooms(r, groups[i], rand, rooms, [true]); });
+    regions.forEach((r, i) => { if (groups[i].length) splitRooms(r, groups[i], rand, rooms, [r.cut === 'x']); });
 
     return rooms.map(({ target, ...r }) => ({ ...r, area: r.w * r.h, zone: RULES[r.type].zone }));
   }
@@ -296,7 +370,7 @@
     for (let i = 0; i < maxAttempts; i++) {
       if (i > 0 && i % 40 === 0) program = withReach(pickProgram(rand, fixed));
       const rooms = attempt(program, rand);
-      const problems = [...violations(rooms), ...hallProblems(rooms), ...requirementProblems(rooms, { fireplaceTypes, require })];
+      const problems = [...violations(rooms), ...hallProblems(rooms), ...accessProblems(rooms), ...requirementProblems(rooms, { fireplaceTypes, require })];
       if (!best || problems.length < best.problems.length) best = { rooms, problems, attempts: i + 1, program };
       if (!problems.length) break;
     }
@@ -304,13 +378,14 @@
     return {
       seed,
       footprint: { ...FOOTPRINT },
-      fixtures: [{ ...FIREPLACE }],
-      program: { bedrooms, baths, openPlan, publicSide },
+      fixtures: [{ ...FIREPLACE }, { type: 'stairs', up: { ...STAIR.up }, down: { ...STAIR.down } }],
+      levels: { changeX: LEVEL_X },
+      program: { bedrooms, baths, openPlan, publicSide, family: !!best.program.family },
       rooms: best.rooms,
       valid: best.problems.length === 0,
       problems: best.problems,
       attempts: best.attempts,
-      summary: `${bedrooms} bed + ${UPPER_BEDROOMS} up · ${baths} bath · ${openPlan ? 'open kitchen' : 'separate kitchen'}`,
+      summary: `${bedrooms} bed + ${UPPER_BEDROOMS} up · ${baths} bath · ${openPlan ? 'open kitchen' : 'separate kitchen'}${best.program.family ? ' · family room' : ''}`,
     };
   }
 
@@ -355,12 +430,14 @@
     }
     if (!allowStairMove) {
       const st = rooms.filter(r => r.type === 'stair');
-      const exact = st.length === 1 && Math.abs(st[0].x - STAIR.x) < E && Math.abs(st[0].w - STAIR.w) < E &&
-        Math.abs(st[0].y + st[0].h - (F.y + F.h)) < E && st[0].h >= STAIR.minLength - E;
+      const exact = st.length === 1 && ['x', 'y', 'w', 'h'].every(k => Math.abs(st[0][k] - STAIR[k]) < E);
       if (!exact) {
-        errors.push(`The stair to the second floor must stay in place (x ${STAIR.x}' to ${STAIR.x + STAIR.w}', running from the south wall at least ${STAIR.minLength}')`);
-        return { layout: null, errors, warnings };
+        errors.push(`The stairs (up to the second floor, down to the lower wing) must stay in place: x ${STAIR.x}' to ${STAIR.x + STAIR.w}', y ${STAIR.y}' to ${STAIR.y + STAIR.h}'`);
       }
+      for (const r of rooms) {
+        if (r.x < LEVEL_X - E && r.x + r.w > LEVEL_X + E) errors.push(`${r.name} crosses the half-level change at 37'-6"`);
+      }
+      if (errors.length) return { layout: null, errors, warnings };
     }
     for (const r of rooms) {
       if (r.x < F.x - E || r.y < F.y - E || r.x + r.w > F.x + F.w + E || r.y + r.h > F.y + F.h + E) errors.push(`${r.name} extends outside the footprint`);
@@ -377,21 +454,17 @@
 
     // Any living space may take the fireplace in a revision (generated options default to the living room).
     warnings.push(...violations(rooms), ...hallProblems(rooms), ...requirementProblems(rooms, { fireplaceTypes: ['living', 'kitchen-living', 'dining'] }));
-    const hall = rooms.find(r => r.type === 'hall');
-    for (const r of rooms.filter(r => r.zone === 'private' || r.zone === 'service' || r.type === 'stair')) {
-      const sharesEdge = (Math.abs(r.y + r.h - hall.y) < E || Math.abs(r.y - (hall.y + hall.h)) < E || Math.abs(r.x + r.w - hall.x) < E || Math.abs(r.x - (hall.x + hall.w)) < E) &&
-        (Math.min(r.x + r.w, hall.x + hall.w) - Math.max(r.x, hall.x) > 2 || Math.min(r.y + r.h, hall.y + hall.h) - Math.max(r.y, hall.y) > 2);
-      if (!sharesEdge) warnings.push(`${r.name} has no wall on the hall, so it gets no door`);
-    }
+    warnings.push(...accessProblems(rooms).filter(w => !/crosses the half-level/.test(w)));
     const program = input.program || {
       bedrooms: rooms.filter(r => r.type === 'primary' || r.type === 'bedroom').length,
       baths: rooms.filter(r => r.type === 'bath').length,
       openPlan: rooms.some(r => r.type === 'kitchen-living'),
     };
-    return { layout: { seed: input.seed ?? null, footprint: { x: F.x, y: F.y, w: F.w, h: F.h }, fixtures: [{ ...FIREPLACE }], program, rooms }, errors, warnings };
+    return { layout: { seed: input.seed ?? null, footprint: { x: F.x, y: F.y, w: F.w, h: F.h },
+      fixtures: [{ ...FIREPLACE }, { type: 'stairs', up: { ...STAIR.up }, down: { ...STAIR.down } }], levels: { changeX: LEVEL_X }, program, rooms }, errors, warnings };
   }
 
   const houseArea = rooms => rooms.filter(r => r.type !== 'outside').reduce((t, r) => t + r.w * r.h, 0);
 
-  return { FOOTPRINT, NOTCH, STAIR, UPPER, FIREPLACE, RULES, generateLayout, validateLayout, fireplaceRoom, houseArea, feetInches, violations };
+  return { FOOTPRINT, NOTCH, STAIR, LEVEL_X, MAIN_HALL, UPPER, FIREPLACE, RULES, generateLayout, validateLayout, fireplaceRoom, houseArea, feetInches, violations };
 });
