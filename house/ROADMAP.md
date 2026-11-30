@@ -8,6 +8,16 @@ exterior-stair corner at the southwest (x 0 to 7.5, y 13 to 25, a room of type
 `{ allowFootprintChange: true }`, which is only for an explicit request from the owner.
 Revise now never changes it; a markup asking for more room gets an explanation instead.
 
+## Fixed elements
+
+- **Fireplace** on the north wall (x 4.5' to 9.5'): the room in front is a living space.
+- **Interior stair** to the second floor (x 32' to 35.5', from the south wall, at least
+  11' long): a room of type `stair` in every layout, opening off the hall.
+  `validateLayout` rejects moving it unless `{ allowStairMove: true }`.
+- **Second floor** (from the owner's note): two bedrooms of about 10' x 11' over the
+  northeast (`UPPER` in `js/layout-generator.js`), shown dashed on every plan. The
+  positions are an estimate; correct them when the owner marks them up.
+
 ## Marking up plans (built, v3)
 
 The published Artifact version of `house/index.html` (not ccrowe.com, which has no

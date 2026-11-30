@@ -187,3 +187,36 @@ test('validateLayout rejects footprint changes unless explicitly allowed', () =>
   // Explicitly allowed: no lock errors.
   assert.ok(!/locked|stair corner/.test(validateLayout(filled, { allowFootprintChange: true }).errors.join()));
 });
+
+const { STAIR, UPPER } = require('../js/layout-generator.js');
+
+test('every layout keeps the stair to the second floor in place, opening off the hall', () => {
+  for (const seed of SEEDS) {
+    const L = generateLayout(seed);
+    const st = L.rooms.filter(r => r.type === 'stair');
+    assert.equal(st.length, 1, `seed ${seed}`);
+    assert.equal(st[0].x, STAIR.x);
+    assert.equal(st[0].w, STAIR.w);
+    assert.equal(st[0].y + st[0].h, FOOTPRINT.y + FOOTPRINT.h, `seed ${seed}: stair reaches the south wall`);
+    assert.ok(st[0].h >= STAIR.minLength, `seed ${seed}: stair only ${st[0].h}' long`);
+    const hall = L.rooms.find(r => r.type === 'hall');
+    assert.equal(hall.y + hall.h, st[0].y, `seed ${seed}: stair does not start at the hall`);
+    assert.match(L.summary, /\+ 2 up/);
+  }
+});
+
+test('validateLayout rejects a moved or missing stair', () => {
+  const L = generateLayout(3);
+  const moved = { ...L, rooms: L.rooms.map(r => (r.type === 'stair' ? { ...r, type: 'laundry', name: 'Laundry 2' } : r)) };
+  assert.match(validateLayout(moved).errors.join(), /stair to the second floor/);
+  assert.ok(!/stair to the second floor/.test(validateLayout(moved, { allowStairMove: true }).errors.join()));
+});
+
+test('the upper floor holds the two bedrooms from the owner\'s note', () => {
+  const beds = UPPER.rooms.filter(r => r.type === 'bedroom');
+  assert.equal(beds.length, 2);
+  for (const b of beds) { assert.equal(Math.min(b.w, b.h), 10); assert.equal(Math.max(b.w, b.h), 11); }
+  // The stair arrives on the landing.
+  const landing = UPPER.rooms.find(r => r.type === 'hall');
+  assert.ok(UPPER.stairTop.x >= landing.x && UPPER.stairTop.x + UPPER.stairTop.w <= landing.x + landing.w);
+});

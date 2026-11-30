@@ -17,6 +17,24 @@
   // this outline, and validateLayout rejects changes unless allowFootprintChange.
   const FOOTPRINT = { x: 0, y: 0, w: 47, h: 25 };
   const NOTCH = { type: 'outside', name: 'Exterior stair', x: 0, y: 13, w: 7.5, h: 12 };
+  // The interior stair up to the second floor, measured from the permit drawing: 2'-10"
+  // treads between walls at x 32' and 35.5', rising north from the south wall to about
+  // y = 14'. Fixed in every layout so the upstairs stays reachable. Its room runs from
+  // the hall to the south wall (at least 11' long; extra length is landing).
+  const STAIR = { type: 'stair', name: 'Stair', x: 32, w: 3.5, minLength: 11 };
+  // The second floor, from the owner's note: two bedrooms of about 10' x 11' over the
+  // northeast, reached by the stair. Positions are approximate until marked up.
+  const UPPER = {
+    approximate: true,
+    footprint: { x: 27, y: 0, w: 20, h: 14.5 },
+    rooms: [
+      { type: 'bedroom', name: 'Bedroom (up)', x: 27, y: 0, w: 10, h: 11 },
+      { type: 'bedroom', name: 'Bedroom (up)', x: 37, y: 0, w: 10, h: 11 },
+      { type: 'hall', name: 'Landing', x: 27, y: 11, w: 20, h: 3.5 },
+    ],
+    stairTop: { x: 32, y: 14.5, w: 3.5 },
+  };
+  const UPPER_BEDROOMS = UPPER.rooms.filter(r => r.type === 'bedroom').length;
   // The existing fireplace: a chimney on the north wall, measured from the permit
   // drawing (x 4.5' to 9.5', projecting 1'-1 1/2" outside). Every layout keeps it,
   // and the room in front of it must be a living space that spans the whole hearth.
@@ -38,6 +56,7 @@
     laundry:  { minSide: 5,  minArea: 25,  zone: 'service' },
     hall:     { minSide: 3,  minArea: 0,   zone: 'circulation' },
     outside:  { minSide: 0,  minArea: 0,   zone: 'outside' },     // the stair corner: not part of the house
+    stair:    { minSide: 3,  minArea: 0,   zone: 'circulation' }, // the fixed interior stair
   };
 
   function rng(seed) {
@@ -190,7 +209,7 @@
     const F = FOOTPRINT;
     const pubArea = sumArea(program.pub);
     const privArea = sumArea(program.north) + sumArea(program.south) + HALL_DEPTH * 22;
-    const pubW = Math.min(30, Math.max(NOTCH.w + 9.5, program.minPubW || 0, snap(F.w * (pubArea / (pubArea + privArea)) * between(rand, 0.9, 1.1))));
+    const pubW = Math.min(STAIR.x - 5, Math.max(NOTCH.w + 9.5, program.minPubW || 0, snap(F.w * (pubArea / (pubArea + privArea)) * between(rand, 0.9, 1.1))));
     const privW = F.w - pubW;
     const pubX = program.publicSide === 'west' ? F.x : F.x + privW;
     const privX = program.publicSide === 'west' ? F.x + pubW : F.x;
@@ -214,17 +233,46 @@
     splitRooms(south, pub.slice(k), rand, rooms);
     rooms.push({ ...NOTCH, target: 0 });
 
-    // Private zone: north rooms | hall | south rooms. The hall runs the full zone
-    // width, so it meets the public zone and every private room opens onto it.
-    const usable = F.h - HALL_DEPTH;
-    const n = sumArea(program.north), s = sumArea(program.south);
-    // Usually split by area; sometimes anywhere that fits, so other band depths get tried
-    // (the hall has to line up with a living space, which the stair corner constrains).
-    const byArea = usable * (n / (n + s)) * between(rand, 0.92, 1.08);
-    const northH = Math.min(usable - 9, Math.max(9, snap(rand() < 0.6 ? byArea : between(rand, 9, usable - 9))));
-    splitRooms({ x: privX, y: F.y, w: privW, h: northH }, shuffle(program.north, rand), rand, rooms, [true]);
+    // Private zone: a band of rooms along the north, the hall, then the fixed stair
+    // running from the hall to the south wall with rooms either side of it. The hall
+    // must end where the stair can still be 11' long, and every room touches the hall.
+    const hallBottomMax = F.y + F.h - STAIR.minLength;
+    const northH = snap(between(rand, 9, hallBottomMax - HALL_DEPTH - F.y));
+    const hallBottom = F.y + northH + HALL_DEPTH;
     rooms.push({ type: 'hall', name: 'Hall', target: 0, x: privX, y: F.y + northH, w: privW, h: HALL_DEPTH });
-    splitRooms({ x: privX, y: F.y + northH + HALL_DEPTH, w: privW, h: usable - northH }, shuffle(program.south, rand), rand, rooms, [true]);
+    rooms.push({ ...STAIR, target: 0, y: hallBottom, h: F.y + F.h - hallBottom });
+    const southH = F.y + F.h - hallBottom;
+    const regions = [
+      { x: privX, y: F.y, w: privW, h: northH },
+      { x: privX, y: hallBottom, w: STAIR.x - privX, h: southH },
+      { x: STAIR.x + STAIR.w, y: hallBottom, w: F.x + F.w - STAIR.x - STAIR.w, h: southH },
+    ].filter(g => g.w > 0.01);
+    // Deal the bedrooms, baths and laundry into the three areas: each area gets at
+    // least one room, rooms only go where they're deep enough, and the widths add up.
+    const pool = shuffle([...program.north, ...program.south], rand);
+    // Of several valid deals, keep the one whose rooms best fill each area at their
+    // intended sizes (so a laundry doesn't end up alone in a bedroom-sized space).
+    let groups = null, bestFit = Infinity;
+    for (let t = 0; t < 40; t++) {
+      const g = regions.map(() => []);
+      let ok = true;
+      for (const room of pool) {
+        const fits = regions.map((r, i) => (RULES[room.type].minSide <= r.h + 1e-9 ? i : -1)).filter(i => i >= 0);
+        if (!fits.length) { ok = false; break; }
+        const total = fits.reduce((t2, i) => t2 + regions[i].w, 0);
+        let pick = rand() * total, idx = fits[0];
+        for (const i of fits) { pick -= regions[i].w; if (pick <= 0) { idx = i; break; } }
+        g[idx].push(room);
+      }
+      if (!ok || !g.every((list, i) => list.length && list.reduce((w, r) => w + RULES[r.type].minSide, 0) <= regions[i].w + 1e-9)) continue;
+      const fit = g.reduce((sum, list, i) => {
+        const want = list.reduce((w, r) => w + r.target / regions[i].h, 0);
+        return sum + Math.abs(want - regions[i].w) / regions[i].w;
+      }, 0) + rand() * 0.1;
+      if (fit < bestFit) { bestFit = fit; groups = g; }
+    }
+    if (!groups) groups = regions.map((_, i) => (i === 0 ? pool : []));
+    regions.forEach((r, i) => { if (groups[i].length) splitRooms(r, groups[i], rand, rooms, [true]); });
 
     return rooms.map(({ target, ...r }) => ({ ...r, area: r.w * r.h, zone: RULES[r.type].zone }));
   }
@@ -262,7 +310,7 @@
       valid: best.problems.length === 0,
       problems: best.problems,
       attempts: best.attempts,
-      summary: `${bedrooms} bed · ${baths} bath · ${openPlan ? 'open kitchen' : 'separate kitchen'}`,
+      summary: `${bedrooms} bed + ${UPPER_BEDROOMS} up · ${baths} bath · ${openPlan ? 'open kitchen' : 'separate kitchen'}`,
     };
   }
 
@@ -278,7 +326,7 @@
   // Returns { layout, errors, warnings }: errors mean it can't be drawn; warnings
   // are rule breaks (room sizes, hall access) worth showing but still drawable.
   // `layout` is a clean copy with zone and area filled in.
-  function validateLayout(input, { allowFootprintChange = false } = {}) {
+  function validateLayout(input, { allowFootprintChange = false, allowStairMove = false } = {}) {
     const errors = [], warnings = [];
     const num = v => typeof v === 'number' && Number.isFinite(v);
     if (!input || typeof input !== 'object' || !Array.isArray(input.rooms) || !input.rooms.length) {
@@ -305,6 +353,15 @@
       if (!exact) errors.push('The exterior stair corner (southwest, 7\'-6" x 12\') must stay outside the house');
       if (errors.length) return { layout: null, errors, warnings };
     }
+    if (!allowStairMove) {
+      const st = rooms.filter(r => r.type === 'stair');
+      const exact = st.length === 1 && Math.abs(st[0].x - STAIR.x) < E && Math.abs(st[0].w - STAIR.w) < E &&
+        Math.abs(st[0].y + st[0].h - (F.y + F.h)) < E && st[0].h >= STAIR.minLength - E;
+      if (!exact) {
+        errors.push(`The stair to the second floor must stay in place (x ${STAIR.x}' to ${STAIR.x + STAIR.w}', running from the south wall at least ${STAIR.minLength}')`);
+        return { layout: null, errors, warnings };
+      }
+    }
     for (const r of rooms) {
       if (r.x < F.x - E || r.y < F.y - E || r.x + r.w > F.x + F.w + E || r.y + r.h > F.y + F.h + E) errors.push(`${r.name} extends outside the footprint`);
     }
@@ -321,7 +378,7 @@
     // Any living space may take the fireplace in a revision (generated options default to the living room).
     warnings.push(...violations(rooms), ...hallProblems(rooms), ...requirementProblems(rooms, { fireplaceTypes: ['living', 'kitchen-living', 'dining'] }));
     const hall = rooms.find(r => r.type === 'hall');
-    for (const r of rooms.filter(r => r.zone === 'private' || r.zone === 'service')) {
+    for (const r of rooms.filter(r => r.zone === 'private' || r.zone === 'service' || r.type === 'stair')) {
       const sharesEdge = (Math.abs(r.y + r.h - hall.y) < E || Math.abs(r.y - (hall.y + hall.h)) < E || Math.abs(r.x + r.w - hall.x) < E || Math.abs(r.x - (hall.x + hall.w)) < E) &&
         (Math.min(r.x + r.w, hall.x + hall.w) - Math.max(r.x, hall.x) > 2 || Math.min(r.y + r.h, hall.y + hall.h) - Math.max(r.y, hall.y) > 2);
       if (!sharesEdge) warnings.push(`${r.name} has no wall on the hall, so it gets no door`);
@@ -336,5 +393,5 @@
 
   const houseArea = rooms => rooms.filter(r => r.type !== 'outside').reduce((t, r) => t + r.w * r.h, 0);
 
-  return { FOOTPRINT, NOTCH, FIREPLACE, RULES, generateLayout, validateLayout, fireplaceRoom, houseArea, feetInches, violations };
+  return { FOOTPRINT, NOTCH, STAIR, UPPER, FIREPLACE, RULES, generateLayout, validateLayout, fireplaceRoom, houseArea, feetInches, violations };
 });

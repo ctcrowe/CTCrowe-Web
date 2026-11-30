@@ -147,6 +147,15 @@
         { swing: { room: i, side: w.sideA, hinge: atStart ? 'a' : 'b', width } });
     });
 
+    // The stair opens off the hall (or a living space) at its top end.
+    rooms.forEach((r, i) => {
+      if (r.type !== 'stair') return;
+      const via = [hall, ...rooms.filter(q => q.zone === 'public')].find(q => sharedWall(r, q));
+      if (!via) return;
+      const [s0, s1] = commonSpan(i, via.id);
+      if (s1 - s0 > 1.5) interiorOpening(i, via.id, 'cased', s0, s1);
+    });
+
     // The hall opens fully into the public zone.
     rooms.forEach((r, i) => {
       if (r.zone !== 'public' || !sharedWall(hall, r)) return;
@@ -421,8 +430,9 @@
     const hall = rooms.find(r => r.type === 'hall');
     hall.id = rooms.indexOf(hall);
     const openings = buildOpenings(rooms, F, layout.fixtures || []);
-    rooms.forEach(r => { r.furniture = r.type === 'hall' ? [] : furnish(r, openings); });
-    rooms.forEach(r => { r.label = r.type === 'hall' ? null : labelFor(r); });
+    const bare = r => r.type === 'hall' || r.type === 'stair';
+    rooms.forEach(r => { r.furniture = bare(r) ? [] : furnish(r, openings); });
+    rooms.forEach(r => { r.label = bare(r) ? null : labelFor(r); });
     return { seed: layout.seed, footprint: F, rooms, outside, openings };
   }
 
@@ -607,6 +617,43 @@
       `</g>`;
   }
 
+  // Stair in plan: treads at 11", a direction arrow, and "UP" at the bottom step.
+  // Runs from the south wall toward the hall (the way the existing stair climbs).
+  function stairSvg(draft) {
+    const out = [];
+    for (const r of draft.rooms.filter(q => q.type === 'stair')) {
+      const I = r.interior, TREAD = 11 / 12;
+      const top = I.y0 + 1.25; // landing at the hall end
+      let d = '';
+      for (let y = I.y1 - TREAD; y > top; y -= TREAD) d += line(I.x0, y, I.x1, y);
+      const cx = (I.x0 + I.x1) / 2;
+      d += line(cx, I.y1 - 0.4, cx, top + 0.2) + line(cx - 0.35, top + 0.75, cx, top + 0.2) + line(cx + 0.35, top + 0.75, cx, top + 0.2);
+      out.push(`<path class="draft-stair" fill="none" stroke="${INK}" stroke-width="${W.fine}" d="${d}"/>` +
+        `<text class="draft-stair-up" x="${n3(cx)}" y="${n3(I.y1 - 0.5)}" font-size="0.8" font-style="italic" text-anchor="middle" fill="#000" font-family="'Arial Narrow', Arial, sans-serif">UP</text>`);
+    }
+    return out.join('');
+  }
+
+  // The floor above, drawn the usual way for "above": dashed outlines and labels.
+  // upper: { footprint, rooms: [{ name, x, y, w, h, type }], stairTop }
+  function renderUpper(upper) {
+    if (!upper) return '';
+    const dash = 'stroke-dasharray="0.6 0.35"';
+    let d = '';
+    for (const r of upper.rooms) d += `M${n3(r.x)} ${n3(r.y)}h${n3(r.w)}v${n3(r.h)}h${n3(-r.w)}Z`;
+    const F = upper.footprint;
+    const out = [`<g class="upper-floor">`,
+      `<path d="M${n3(F.x)} ${n3(F.y)}h${n3(F.w)}v${n3(F.h)}h${n3(-F.w)}Z" fill="none" stroke="#2f5d8a" stroke-width="0.12" ${dash}/>`,
+      `<path d="${d}" fill="none" stroke="#2f5d8a" stroke-width="0.05" ${dash}/>`];
+    for (const r of upper.rooms.filter(q => q.type !== 'hall')) {
+      out.push(`<text x="${n3(r.x + r.w / 2)}" y="${n3(r.y + r.h / 2 - 0.2)}" font-size="0.85" font-style="italic" text-anchor="middle" fill="#2f5d8a" font-family="'Arial Narrow', Arial, sans-serif">${r.name.toUpperCase().replace(/[&<>"]/g, '')}</text>` +
+        `<text x="${n3(r.x + r.w / 2)}" y="${n3(r.y + r.h / 2 + 0.8)}" font-size="0.65" font-style="italic" text-anchor="middle" fill="#2f5d8a" font-family="'Arial Narrow', Arial, sans-serif">≈${r.w}' × ${r.h}'${upper.approximate ? ' (APPROX.)' : ''}</text>`);
+    }
+    out.push(`<text x="${n3(F.x + F.w - 0.4)}" y="${n3(F.y + F.h - 0.4)}" font-size="0.7" font-style="italic" text-anchor="end" fill="#2f5d8a" font-family="'Arial Narrow', Arial, sans-serif">SECOND FLOOR ABOVE</text>`);
+    out.push('</g>');
+    return out.join('');
+  }
+
   function renderDraft(draft, { labels = true, areas = true } = {}) {
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const o = openingPaths(draft);
@@ -617,6 +664,7 @@
     parts.push(`<path class="draft-mask" fill="#ffffff" stroke="none" d="${draft.rooms.map(r => `M${n3(r.x)} ${n3(r.y)}h${n3(r.w)}v${n3(r.h)}h${n3(-r.w)}Z`).join('')}"/>`);
     parts.push(`<path class="draft-wall" fill="none" stroke="${INK}" stroke-width="${W.wall}" d="${wallPaths(draft)}"/>`);
     parts.push(fireplaceSvg(draft));
+    parts.push(stairSvg(draft));
     parts.push(`<path class="draft-window" fill="none" stroke="${INK}" stroke-width="${W.fine}" d="${o.glass}"/>`);
     parts.push(`<path class="draft-door" fill="none" stroke="${INK}" stroke-width="${W.door}" d="${o.doors}"/>`);
     parts.push(`<path class="draft-swing" fill="none" stroke="${INK}" stroke-width="${W.light}" d="${o.swings}"/>`);
@@ -642,5 +690,5 @@
     return parts.join('');
   }
 
-  return { EXT, INT, draftLayout, renderDraft, rectsOverlap };
+  return { EXT, INT, draftLayout, renderDraft, renderUpper, rectsOverlap };
 });

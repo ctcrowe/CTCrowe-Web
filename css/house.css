@@ -146,3 +146,4 @@
 .markup-rev-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .markup-actions .btn:not(.btn-primary) { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .markup-actions .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+.plan-viewer.hide-upper #upper-layer { display: none; }

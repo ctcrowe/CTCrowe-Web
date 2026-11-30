@@ -161,3 +161,14 @@ test('walls, windows and doors follow the L-shaped footprint (nothing inside the
     assert.ok(entry.exterior === 'S' || entry.exterior === 'W');
   }
 });
+
+test('the stair is drafted with treads and UP, and the upstairs renders dashed', () => {
+  const svg = renderDraft(drafts[0]);
+  assert.match(svg, /class="draft-stair"/);
+  assert.match(svg, />UP</);
+  const { UPPER } = require('../js/layout-generator.js');
+  const up = require('../js/plan-drafter.js').renderUpper(UPPER);
+  assert.match(up, /stroke-dasharray/);
+  assert.match(up, /SECOND FLOOR ABOVE/);
+  assert.ok(!/NaN|undefined/.test(up));
+});
