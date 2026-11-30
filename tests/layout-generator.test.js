@@ -91,3 +91,39 @@ test('the hall lines up with one living space for at least 3 ft', () => {
     assert.ok(best >= 3, `seed ${seed}: hall meets a living space for only ${best}'`);
   }
 });
+
+const { validateLayout } = require('../js/layout-generator.js');
+
+test('validateLayout accepts generated layouts with no warnings', () => {
+  for (const seed of SEEDS.slice(0, 100)) {
+    const v = validateLayout(generateLayout(seed));
+    assert.deepEqual(v.errors, [], `seed ${seed}`);
+    assert.deepEqual(v.warnings, [], `seed ${seed}`);
+  }
+});
+
+test('validateLayout rejects layouts that cannot be drawn', () => {
+  const L = generateLayout(4);
+  assert.ok(validateLayout(null).errors.length);
+  assert.ok(validateLayout({ rooms: [] }).errors.length);
+  const gap = { ...L, rooms: L.rooms.slice(1) };
+  assert.match(validateLayout(gap).errors.join(), /cover/);
+  const overlap = { ...L, rooms: L.rooms.map((r, i) => (i === 0 ? { ...r, w: r.w + 2 } : r)) };
+  assert.ok(validateLayout(overlap).errors.length);
+  const badType = { ...L, rooms: L.rooms.map((r, i) => (i === 0 ? { ...r, type: 'ballroom' } : r)) };
+  assert.ok(validateLayout(badType).errors.length);
+  const noHall = { ...L, rooms: L.rooms.map(r => (r.type === 'hall' ? { ...r, type: 'laundry' } : r)) };
+  assert.match(validateLayout(noHall).errors.join(), /hall/);
+});
+
+test('validateLayout warns about rule breaks but still returns a drawable layout', () => {
+  const L = generateLayout(4);
+  // Swap two rooms' types so a bath lands in a bedroom-sized slot and vice versa.
+  const iBed = L.rooms.findIndex(r => r.type === 'bedroom'), iLaundry = L.rooms.findIndex(r => r.type === 'laundry');
+  const rooms = L.rooms.map(r => ({ ...r }));
+  [rooms[iBed].type, rooms[iLaundry].type] = [rooms[iLaundry].type, rooms[iBed].type];
+  const v = validateLayout({ ...L, rooms });
+  assert.deepEqual(v.errors, []);
+  assert.ok(v.layout);
+  assert.ok(v.warnings.length > 0);
+});

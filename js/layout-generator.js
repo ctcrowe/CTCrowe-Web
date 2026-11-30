@@ -207,5 +207,55 @@
     return inches ? `${f}'-${inches}"` : `${f}'`;
   }
 
-  return { FOOTPRINT, RULES, generateLayout, feetInches, violations };
+  // Check any layout (generated, or a revision loaded from storage) before drawing it.
+  // Returns { layout, errors, warnings }: errors mean it can't be drawn; warnings
+  // are rule breaks (room sizes, hall access) worth showing but still drawable.
+  // `layout` is a clean copy with zone and area filled in.
+  function validateLayout(input) {
+    const errors = [], warnings = [];
+    const num = v => typeof v === 'number' && Number.isFinite(v);
+    if (!input || typeof input !== 'object' || !Array.isArray(input.rooms) || !input.rooms.length) {
+      return { layout: null, errors: ['Layout has no rooms'], warnings };
+    }
+    const F = input.footprint || FOOTPRINT;
+    if (![F.x, F.y, F.w, F.h].every(num) || F.w <= 0 || F.h <= 0) return { layout: null, errors: ['Footprint is not a valid rectangle'], warnings };
+    const rooms = [];
+    for (const r of input.rooms) {
+      if (!r || !RULES[r.type] || typeof r.name !== 'string' || ![r.x, r.y, r.w, r.h].every(num) || r.w <= 0 || r.h <= 0) {
+        errors.push(`Room ${rooms.length + 1} is missing a known type, a name, or a valid size`);
+        continue;
+      }
+      rooms.push({ type: r.type, name: r.name.slice(0, 40), x: r.x, y: r.y, w: r.w, h: r.h, zone: RULES[r.type].zone, area: r.w * r.h });
+    }
+    if (errors.length) return { layout: null, errors, warnings };
+    const E = 1e-6;
+    for (const r of rooms) {
+      if (r.x < F.x - E || r.y < F.y - E || r.x + r.w > F.x + F.w + E || r.y + r.h > F.y + F.h + E) errors.push(`${r.name} extends outside the footprint`);
+    }
+    for (let i = 0; i < rooms.length; i++) for (let j = i + 1; j < rooms.length; j++) {
+      const a = rooms[i], b = rooms[j];
+      if (a.x < b.x + b.w - E && b.x < a.x + a.w - E && a.y < b.y + b.h - E && b.y < a.y + a.h - E) errors.push(`${a.name} overlaps ${b.name}`);
+    }
+    const area = rooms.reduce((t, r) => t + r.area, 0);
+    if (Math.abs(area - F.w * F.h) > 0.01) errors.push(`Rooms cover ${Math.round(area)} sf of the ${Math.round(F.w * F.h)} sf footprint`);
+    if (rooms.filter(r => r.type === 'hall').length !== 1) errors.push('Layout needs exactly one hall');
+    if (!rooms.some(r => r.zone === 'public')) errors.push('Layout needs at least one living space');
+    if (errors.length) return { layout: null, errors, warnings };
+
+    warnings.push(...violations(rooms), ...hallProblems(rooms));
+    const hall = rooms.find(r => r.type === 'hall');
+    for (const r of rooms.filter(r => r.zone === 'private' || r.zone === 'service')) {
+      const sharesEdge = (Math.abs(r.y + r.h - hall.y) < E || Math.abs(r.y - (hall.y + hall.h)) < E || Math.abs(r.x + r.w - hall.x) < E || Math.abs(r.x - (hall.x + hall.w)) < E) &&
+        (Math.min(r.x + r.w, hall.x + hall.w) - Math.max(r.x, hall.x) > 2 || Math.min(r.y + r.h, hall.y + hall.h) - Math.max(r.y, hall.y) > 2);
+      if (!sharesEdge) warnings.push(`${r.name} has no wall on the hall, so it gets no door`);
+    }
+    const program = input.program || {
+      bedrooms: rooms.filter(r => r.type === 'primary' || r.type === 'bedroom').length,
+      baths: rooms.filter(r => r.type === 'bath').length,
+      openPlan: rooms.some(r => r.type === 'kitchen-living'),
+    };
+    return { layout: { seed: input.seed ?? null, footprint: { x: F.x, y: F.y, w: F.w, h: F.h }, program, rooms }, errors, warnings };
+  }
+
+  return { FOOTPRINT, RULES, generateLayout, validateLayout, feetInches, violations };
 });

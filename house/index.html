@@ -32,6 +32,7 @@
       <div>
         <h2 id="selected-name">Existing plan</h2>
         <p id="selected-summary" class="selected-summary">As drawn on the permit set.</p>
+        <ul id="selected-warnings" class="selected-warnings" hidden></ul>
       </div>
     </div>
 
@@ -49,6 +50,14 @@
         <label class="toggle"><input type="checkbox" id="layer-site" data-layer="site" checked> Site</label>
         <label class="toggle"><input type="checkbox" id="layer-notes" data-layer="notes" checked> Notes</label>
         <label class="toggle"><input type="checkbox" id="grid-toggle"> Grid</label>
+      </div>
+      <div class="group" id="markup-tools" hidden>
+        <span class="label">Markup</span>
+        <button class="tool-btn" type="button" id="tool-pan" aria-pressed="true">Pan</button>
+        <button class="tool-btn tool-red" type="button" id="tool-pen" aria-pressed="false">Pen</button>
+        <button class="tool-btn tool-red" type="button" id="tool-note" aria-pressed="false">Note</button>
+        <button class="tool-btn" type="button" id="markup-undo">Undo</button>
+        <button class="tool-btn" type="button" id="markup-clear">Clear</button>
       </div>
     </div>
 
@@ -351,6 +360,25 @@
 <!-- PLAN-SVG:END -->
     </div>
 
+    <div class="markup-panel" id="markup-panel" hidden>
+      <div class="markup-compose">
+        <h3>Mark up <span id="markup-plan-name">this plan</span></h3>
+        <p class="markup-hint">Use <b>Pen</b> to sketch changes and <b>Note</b> to pin numbered comments on the plan. Send it, then ask Claude Code to process the open plan markups. The revision appears here as a new card.</p>
+        <ol class="markup-notes" id="markup-notes" hidden></ol>
+        <label class="field-label" for="markup-comment">Overall comment</label>
+        <textarea id="markup-comment" rows="3" placeholder="For example: make the primary bedroom bigger and put the laundry next to the kitchen."></textarea>
+        <div class="markup-actions">
+          <button class="btn btn-primary" type="button" id="markup-send">Send to Claude Code</button>
+          <span class="markup-status" id="markup-status" role="status"></span>
+        </div>
+      </div>
+      <div class="markup-history">
+        <h3>Sent markups</h3>
+        <p class="markup-empty" id="markup-history-empty">Loading saved markups…</p>
+        <ul class="markup-list" id="markup-history"></ul>
+      </div>
+    </div>
+
     <div class="schedule-wrap" id="schedule-wrap" hidden>
       <table class="schedule" id="schedule">
         <thead><tr><th scope="col">Room</th><th scope="col">Size</th><th scope="col" class="num">Area</th></tr></thead>
@@ -387,6 +415,7 @@
   <script src="../js/plan-viewer.js"></script>
   <script src="../js/layout-generator.js"></script>
   <script src="../js/plan-drafter.js"></script>
+  <script src="../js/plan-markup.js"></script>
   <script>
     (function () {
       // The drawing is embedded in this page, so it works opened straight from disk.
@@ -422,9 +451,18 @@
       const G = LayoutGenerator;
       const HOUSE_BOX = { x: -2, y: -3, w: 51, h: 30 }; // footprint plus a margin
       const grid = document.getElementById('option-grid');
-      const options = [];
+      const options = [];              // in card order
+      const byKey = new Map();         // option key -> option
       let nextSeed = 1;
       let selected = null;
+      let pendingHash = null;          // a #plan- link waiting for revisions to load
+
+      const summaryOf = (layout) => {
+        const p = layout.program || {};
+        const parts = [`${p.bedrooms} bed`, `${p.baths} bath`, p.openPlan ? 'open kitchen' : 'separate kitchen'];
+        if (p.publicSide) parts.push(`living ${p.publicSide}`);
+        return parts.join(' · ');
+      };
 
       // First set: the first seed for each distinct program, so the cards differ.
       function takeSeeds(count, distinct) {
@@ -432,6 +470,7 @@
         const out = [];
         while (out.length < count && nextSeed < 10000) {
           const layout = G.generateLayout(nextSeed++);
+          if (byKey.has(`seed-${layout.seed}`)) continue;
           if (distinct && seen.has(layout.summary)) continue;
           seen.add(layout.summary);
           out.push(layout);
@@ -444,37 +483,51 @@
         svg.setAttribute('viewBox', `${box.x} ${box.y} ${box.w} ${box.h}`);
         svg.setAttribute('class', 'thumb');
         svg.setAttribute('aria-hidden', 'true');
-        if (typeof inner === 'string') svg.innerHTML = inner; else svg.append(inner);
+        if (typeof inner === 'string') svg.innerHTML = inner; else if (inner) svg.append(inner);
         return svg;
       }
+      const draftThumb = layout => thumbSvg(layout ? PlanDrafter.renderDraft(PlanDrafter.draftLayout(layout), { areas: false }) : '', HOUSE_BOX);
 
-      function addCard(option) {
-        const btn = document.createElement('button');
+      function renderCard(option) {
+        const btn = option.card || document.createElement('button');
         btn.type = 'button';
         btn.className = 'option-card';
-        btn.setAttribute('aria-pressed', 'false');
-        btn.append(option.thumb);
+        btn.setAttribute('aria-pressed', String(option === selected));
+        btn.replaceChildren(option.thumb);
         const text = document.createElement('span');
         text.className = 'option-text';
-        text.innerHTML = '<span class="option-name"></span><span class="option-meta"></span><span class="option-stats"></span>';
+        text.innerHTML = '<span class="option-name"></span><span class="option-meta"></span><span class="option-stats"></span><span class="option-markups"></span>';
         text.children[0].textContent = option.name;
         text.children[1].textContent = option.meta;
         text.children[2].textContent = option.stats;
         btn.append(text);
-        btn.addEventListener('click', () => select(option));
+        if (!option.card) btn.addEventListener('click', () => select(option));
         option.card = btn;
-        options.push(option);
-        grid.append(btn);
+      }
+
+      // Insert after the last card of the same family (a seed and its revisions).
+      function addOption(option) {
+        renderCard(option);
+        let after = null;
+        for (const o of options) if (o.family === option.family) after = o;
+        if (after) {
+          options.splice(options.indexOf(after) + 1, 0, option);
+          after.card.after(option.card);
+        } else {
+          options.push(option);
+          grid.append(option.card);
+        }
+        byKey.set(option.key, option);
+        updateMarkupBadges();
+        return option;
       }
 
       function addGenerated(layout) {
         const rooms = layout.rooms.filter(r => r.type !== 'hall').length;
-        addCard({
-          layout,
-          name: `Option ${options.length}`,
-          meta: layout.summary,
-          stats: `seed ${layout.seed} · ${rooms} rooms`,
-          thumb: thumbSvg(PlanDrafter.renderDraft(PlanDrafter.draftLayout(layout), { areas: false }), HOUSE_BOX),
+        return addOption({
+          key: `seed-${layout.seed}`, family: `seed-${layout.seed}`, layout, warnings: [],
+          name: `Option ${layout.seed}`, meta: layout.summary, stats: `seed ${layout.seed} · ${rooms} rooms`,
+          thumb: draftThumb(layout),
         });
       }
 
@@ -483,7 +536,7 @@
         options.forEach(o => o.card.setAttribute('aria-pressed', String(o === option)));
         viewer.overlay.innerHTML = option.layout ? PlanDrafter.renderDraft(PlanDrafter.draftLayout(option.layout)) : '';
         // Generated layouts replace the existing walls; the existing plan shows them.
-        const showExisting = !option.layout;
+        const showExisting = !option.layout && option.key === 'existing';
         document.getElementById('layer-plan').checked = showExisting;
         viewer.setLayer('plan', showExisting);
         document.getElementById('layer-layout').checked = true;
@@ -491,23 +544,32 @@
         viewer.fitTo(HOUSE_BOX);
 
         document.getElementById('selected-name').textContent = option.name;
-        document.getElementById('selected-summary').textContent = option.layout
-          ? `${option.layout.summary} · seed ${option.layout.seed}`
-          : 'As drawn on the permit set.';
+        document.getElementById('selected-summary').textContent = option.summaryLine || (option.layout
+          ? `${option.layout.summary || summaryOf(option.layout)} · seed ${option.layout.seed}`
+          : 'As drawn on the permit set.');
+        const warn = document.getElementById('selected-warnings');
+        warn.replaceChildren(...(option.warnings || []).map(w => Object.assign(document.createElement('li'), { textContent: w })));
+        warn.hidden = !(option.warnings || []).length;
         renderSchedule(option.layout);
-        const hash = option.layout ? `#seed-${option.layout.seed}` : '';
+        const hash = option.key === 'existing' ? '' : `#${option.key}`;
         if (location.hash !== hash) history.replaceState(null, '', hash || location.pathname + location.search);
+        onPlanSelected();
       }
 
-      // #seed-12 opens that seed's layout, adding a card for it if needed.
+      // #seed-12 opens that seed's layout (adding a card if needed); #plan-<id> opens a revision.
       function selectFromHash() {
-        const m = location.hash.match(/^#seed-(\d+)$/);
-        if (!m) return false;
-        const seed = Number(m[1]);
-        let option = options.find(o => o.layout && o.layout.seed === seed);
-        if (!option) { addGenerated(G.generateLayout(seed)); option = options[options.length - 1]; }
-        select(option);
-        return true;
+        const seedMatch = location.hash.match(/^#seed-(\d+)$/);
+        if (seedMatch) {
+          const seed = Number(seedMatch[1]);
+          select(byKey.get(`seed-${seed}`) || addGenerated(G.generateLayout(seed)));
+          return true;
+        }
+        const planMatch = location.hash.match(/^#(plan-[A-Za-z0-9_-]+)$/);
+        if (planMatch) {
+          if (byKey.has(planMatch[1])) { select(byKey.get(planMatch[1])); pendingHash = null; return true; }
+          pendingHash = planMatch[1];
+        }
+        return false;
       }
 
       function renderSchedule(layout) {
@@ -528,21 +590,306 @@
         document.getElementById('schedule-total').textContent = `${Math.round(total)} sf`;
       }
 
+      // ── Revisions (saved plans), loaded from storage in the published version ──
+      function upsertRevision(id, data) {
+        const key = `plan-${id}`;
+        if (!/^plan-[A-Za-z0-9_-]+$/.test(key) || !data) return;
+        const json = JSON.stringify(data);
+        const existingOption = byKey.get(key);
+        if (existingOption && existingOption.json === json) return;
+        const parentKey = typeof data.parentKey === 'string' ? data.parentKey : '';
+        let parent = byKey.get(parentKey);
+        const parentSeed = parentKey.match(/^seed-(\d+)$/);
+        if (!parent && parentSeed) parent = addGenerated(G.generateLayout(Number(parentSeed[1])));
+        const v = G.validateLayout(data.layout);
+        const name = (typeof data.name === 'string' && data.name.trim()) ? data.name.slice(0, 60) : `${parent ? parent.name : 'Plan'} · revision`;
+        const summary = v.layout ? summaryOf(v.layout) : `Can't draw: ${v.errors[0]}`;
+        const option = existingOption || { key, family: parent ? parent.family : key };
+        Object.assign(option, {
+          json, layout: v.layout, warnings: v.layout ? v.warnings : v.errors,
+          name, meta: summary,
+          stats: `revision of ${parent ? parent.name : 'a plan'}${v.warnings.length ? ` · ${v.warnings.length} rule ${v.warnings.length === 1 ? 'warning' : 'warnings'}` : ''}`,
+          summaryLine: `${summary} · revision of ${parent ? parent.name : 'a plan'}`,
+          note: typeof data.note === 'string' ? data.note : '',
+          thumb: draftThumb(v.layout),
+        });
+        if (existingOption) { renderCard(option); if (selected === option) select(option); }
+        else addOption(option);
+        // A #plan- link opened before revisions loaded: select it now (the page
+        // showed the existing plan meanwhile, which cleared the address).
+        if (pendingHash === key) { pendingHash = null; select(option); }
+      }
+
+      function removeRevision(id) {
+        const option = byKey.get(`plan-${id}`);
+        if (!option) return;
+        options.splice(options.indexOf(option), 1);
+        byKey.delete(option.key);
+        option.card.remove();
+        if (selected === option) select(byKey.get('existing'));
+      }
+
+      // ── Markup ──
+      const markupLayer = document.createElementNS(SVG_NS, 'g');
+      markupLayer.id = 'markup-layer';
+      viewer.svg.append(markupLayer);
+      const drafts = new Map();      // plan key -> { strokes, notes, comment, actions }
+      let markups = [];              // sent markups, newest first
+      let shownMarkupId = null;      // a sent markup drawn on the plan
+      let markupDb = null;
+      let mode = 'pan';
+
+      const draftFor = key => {
+        if (!drafts.has(key)) drafts.set(key, { strokes: [], notes: [], comment: '', actions: [] });
+        return drafts.get(key);
+      };
+
+      function renderMarkupLayer() {
+        if (!selected) return;
+        const d = draftFor(selected.key);
+        const sent = markups.find(m => m.id === shownMarkupId && m.planKey === selected.key);
+        markupLayer.innerHTML = (sent ? PlanMarkup.markupSvg(sent, { faded: true }) : '') +
+          PlanMarkup.markupSvg({ strokes: d.strokes, notes: d.notes.map((n, i) => ({ ...n, n: i + 1 })) });
+      }
+
+      let frame = 0;
+      const renderSoon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; renderMarkupLayer(); }); };
+
+      function renderNotesList() {
+        const list = document.getElementById('markup-notes');
+        const d = draftFor(selected.key);
+        list.replaceChildren(...d.notes.map((n, i) => {
+          const li = document.createElement('li');
+          const label = document.createElement('label');
+          label.className = 'visually-hidden';
+          label.htmlFor = `markup-note-${i + 1}`;
+          label.textContent = `Note ${i + 1}`;
+          const ta = document.createElement('textarea');
+          ta.id = `markup-note-${i + 1}`;
+          ta.rows = 2;
+          ta.placeholder = `Note ${i + 1}: what should change here?`;
+          ta.value = n.text;
+          ta.addEventListener('input', () => { n.text = ta.value; });
+          const rm = document.createElement('button');
+          rm.type = 'button';
+          rm.className = 'link-btn';
+          rm.textContent = 'Remove';
+          rm.addEventListener('click', () => {
+            d.notes.splice(d.notes.indexOf(n), 1);
+            const k = d.actions.lastIndexOf(n);
+            if (k >= 0) d.actions.splice(k, 1);
+            renderNotesList(); renderMarkupLayer();
+          });
+          li.append(label, ta, rm);
+          return li;
+        }));
+        list.hidden = !d.notes.length;
+      }
+
+      const penTool = {
+        stroke: null,
+        down(p) { this.stroke = [[p.x, p.y]]; draftFor(selected.key).strokes.push(this.stroke); renderSoon(); },
+        move(p) {
+          if (!this.stroke) return;
+          const [lx, ly] = this.stroke[this.stroke.length - 1];
+          if (Math.hypot(p.x - lx, p.y - ly) > 0.12) { this.stroke.push([p.x, p.y]); renderSoon(); }
+        },
+        up() {
+          const d = draftFor(selected.key);
+          if (this.stroke && this.stroke.length < 2) d.strokes.splice(d.strokes.indexOf(this.stroke), 1);
+          else if (this.stroke) d.actions.push(this.stroke);
+          this.stroke = null; renderSoon();
+        },
+      };
+      const noteTool = {
+        down(p) {
+          const d = draftFor(selected.key);
+          const note = { x: p.x, y: p.y, text: '' };
+          d.notes.push(note); d.actions.push(note);
+          renderNotesList(); renderMarkupLayer();
+          const ta = document.getElementById(`markup-note-${d.notes.length}`);
+          if (ta) ta.focus({ preventScroll: false });
+        },
+      };
+
+      function setMode(m) {
+        mode = m;
+        for (const [id, name] of [['tool-pan', 'pan'], ['tool-pen', 'pen'], ['tool-note', 'note']]) {
+          document.getElementById(id).setAttribute('aria-pressed', String(mode === name));
+        }
+        viewer.setTool(mode === 'pen' ? penTool : mode === 'note' ? noteTool : null);
+      }
+
+      function setStatus(text) { document.getElementById('markup-status').textContent = text; }
+
+      function onPlanSelected() {
+        if (!markupDb) return;
+        shownMarkupId = null;
+        document.getElementById('markup-plan-name').textContent = selected.name;
+        document.getElementById('markup-comment').value = draftFor(selected.key).comment;
+        setStatus('');
+        renderNotesList();
+        renderMarkupLayer();
+        renderHistory();
+      }
+
+      const STATUS_LABEL = { open: 'Waiting for Claude Code', resolved: 'Revised', declined: 'Answered' };
+
+      function renderHistory() {
+        const list = document.getElementById('markup-history');
+        const mine = markups.filter(m => m.planKey === selected.key);
+        document.getElementById('markup-history-empty').hidden = mine.length > 0;
+        list.replaceChildren(...mine.map(m => {
+          const li = document.createElement('li');
+          li.className = 'markup-item';
+          const head = document.createElement('div');
+          head.className = 'markup-item-head';
+          const pill = document.createElement('span');
+          pill.className = `pill pill-${m.status}`;
+          pill.textContent = STATUS_LABEL[m.status];
+          const time = document.createElement('time');
+          if (m.createdAt) {
+            time.dateTime = new Date(m.createdAt).toISOString();
+            time.textContent = new Date(m.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+          }
+          const show = document.createElement('button');
+          show.type = 'button';
+          show.className = 'link-btn';
+          show.textContent = shownMarkupId === m.id ? 'Hide on plan' : 'Show on plan';
+          show.addEventListener('click', () => { shownMarkupId = shownMarkupId === m.id ? null : m.id; renderMarkupLayer(); renderHistory(); });
+          head.append(pill, time, show);
+          li.append(head);
+          if (m.comment) li.append(Object.assign(document.createElement('p'), { className: 'markup-comment', textContent: m.comment }));
+          const notes = m.notes.filter(n => n.text.trim());
+          if (notes.length) {
+            const ol = document.createElement('ol');
+            ol.className = 'markup-item-notes';
+            for (const n of notes) {
+              const item = document.createElement('li');
+              item.value = n.n;
+              item.textContent = n.text;
+              ol.append(item);
+            }
+            li.append(ol);
+          }
+          const sketch = m.strokes.length ? `${m.strokes.length} sketch ${m.strokes.length === 1 ? 'stroke' : 'strokes'}` : '';
+          if (sketch) li.append(Object.assign(document.createElement('p'), { className: 'markup-meta', textContent: sketch }));
+          if (m.response) {
+            const p = document.createElement('p');
+            p.className = 'markup-response';
+            p.append(Object.assign(document.createElement('strong'), { textContent: 'Claude Code: ' }), m.response);
+            li.append(p);
+          }
+          if (m.revisionKey && /^plan-[A-Za-z0-9_-]+$/.test(m.revisionKey)) {
+            const rev = byKey.get(m.revisionKey);
+            const a = document.createElement('a');
+            a.href = `#${m.revisionKey}`;
+            a.className = 'markup-rev-link';
+            a.textContent = `Open ${rev ? rev.name : 'the revision'}`;
+            li.append(a);
+          }
+          return li;
+        }));
+      }
+
+      function updateMarkupBadges() {
+        for (const o of options) {
+          const el = o.card && o.card.querySelector('.option-markups');
+          if (!el) continue;
+          const open = markups.filter(m => m.planKey === o.key && m.status === 'open').length;
+          el.textContent = open ? `${open} open ${open === 1 ? 'markup' : 'markups'}` : '';
+          el.hidden = !open;
+        }
+      }
+
+      async function sendMarkup() {
+        const d = draftFor(selected.key);
+        d.comment = document.getElementById('markup-comment').value;
+        const doc = PlanMarkup.buildMarkup({
+          planKey: selected.key, planName: selected.name, layout: selected.layout,
+          strokes: d.strokes, notes: d.notes, comment: d.comment,
+        });
+        if (PlanMarkup.isEmpty(doc)) { setStatus('Add a sketch, a note or a comment first.'); return; }
+        const btn = document.getElementById('markup-send');
+        btn.disabled = true;
+        setStatus('Sending…');
+        try {
+          await markupDb.collection('markups').add(doc);
+          drafts.delete(selected.key);
+          document.getElementById('markup-comment').value = '';
+          setMode('pan');
+          renderNotesList(); renderMarkupLayer();
+          setStatus('Sent. In Claude Code, ask to process the open plan markups.');
+        } catch (e) {
+          const code = e && e.code;
+          setStatus(code === 'quota_exceeded' ? 'Markup storage is full. Delete old markups before sending more.'
+            : code === 'invalid_argument' ? 'This markup couldn’t be saved. You may have view-only access to this page.'
+            : 'Couldn’t send the markup. Check your connection and try again.');
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      async function enableMarkup() {
+        if (!window.claude || typeof window.claude.use !== 'function') return; // the static site: no storage
+        let db = null;
+        try { db = await window.claude.use('db'); } catch (e) { db = null; }
+        if (!db) return;
+        markupDb = db;
+        document.getElementById('markup-tools').hidden = false;
+        document.getElementById('markup-panel').hidden = false;
+        document.getElementById('tool-pan').addEventListener('click', () => setMode('pan'));
+        document.getElementById('tool-pen').addEventListener('click', () => setMode('pen'));
+        document.getElementById('tool-note').addEventListener('click', () => setMode('note'));
+        document.getElementById('markup-undo').addEventListener('click', () => {
+          const d = draftFor(selected.key);
+          const last = d.actions.pop();
+          if (!last) return;
+          const list = Array.isArray(last) ? d.strokes : d.notes;
+          list.splice(list.indexOf(last), 1);
+          renderNotesList(); renderMarkupLayer();
+        });
+        document.getElementById('markup-clear').addEventListener('click', () => {
+          drafts.delete(selected.key);
+          document.getElementById('markup-comment').value = '';
+          renderNotesList(); renderMarkupLayer(); setStatus('');
+        });
+        document.getElementById('markup-comment').addEventListener('input', e => { draftFor(selected.key).comment = e.target.value; });
+        document.getElementById('markup-send').addEventListener('click', sendMarkup);
+        onPlanSelected();
+
+        // Saved markups and revisions; a note appears if storage is slow to answer.
+        const slow = setTimeout(() => {
+          document.getElementById('markup-history-empty').textContent = 'Saved markups can’t be reached yet. They’ll appear when the connection returns.';
+        }, 10000);
+        db.collection('markups').orderBy('createdAt', 'desc').limit(300).onSnapshot(snap => {
+          if (!snap.metadata.fromCache) clearTimeout(slow);
+          markups = snap.docs.map(d => ({ id: d.id, ...PlanMarkup.sanitize(d.data()) }));
+          document.getElementById('markup-history-empty').textContent = 'No markups sent for this plan yet.';
+          renderHistory(); updateMarkupBadges(); renderMarkupLayer();
+        }, () => { clearTimeout(slow); document.getElementById('markup-history-empty').textContent = 'Saved markups aren’t available right now.'; });
+        db.collection('plans').orderBy('createdAt', 'asc').onSnapshot(snap => {
+          for (const ch of snap.docChanges()) {
+            if (ch.type === 'removed') removeRevision(ch.doc.id);
+            else upsertRevision(ch.doc.id, ch.doc.data());
+          }
+          renderHistory();
+        }, () => {});
+      }
+
       // Existing plan card: a copy of the drawing's line work, framed on the house.
       const existingArt = container.querySelector('#drawing').cloneNode(true);
       existingArt.removeAttribute('id');
-      const existing = {
-        layout: null,
-        name: 'Existing plan',
-        meta: 'As drawn on the permit set',
-        stats: "47' × 25' footprint",
+      addOption({
+        key: 'existing', family: 'existing', layout: null, warnings: [],
+        name: 'Existing plan', meta: 'As drawn on the permit set', stats: "47' × 25' footprint",
         thumb: thumbSvg(existingArt, HOUSE_BOX),
-      };
-      addCard(existing);
+      });
       takeSeeds(7, true).forEach(addGenerated);
       document.getElementById('more-options').addEventListener('click', () => takeSeeds(4, false).forEach(addGenerated));
-      if (!selectFromHash()) select(existing);
+      if (!selectFromHash()) select(byKey.get('existing'));
       window.addEventListener('hashchange', selectFromHash);
+      enableMarkup();
 
       // Exposed for experiments in the browser console: draw SVG elements into plan.overlay (units are feet).
       window.plan = viewer;

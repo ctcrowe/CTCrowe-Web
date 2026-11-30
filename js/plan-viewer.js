@@ -101,17 +101,26 @@
       zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
     }, { passive: false });
 
-    // Drag to pan; two pointers to pinch-zoom.
+    // Drag to pan; two pointers to pinch-zoom. When a drawing tool is set
+    // (setTool), a single pointer draws with it instead of panning.
     const pointers = new Map();
     let pinchDist = 0;
+    let tool = null, toolPointer = null;
     svg.addEventListener('pointerdown', e => {
       svg.setPointerCapture(e.pointerId);
+      if (tool && toolPointer === null && pointers.size === 0) {
+        toolPointer = e.pointerId;
+        e.preventDefault();
+        tool.down && tool.down(toFeet(e.clientX, e.clientY), e);
+        return;
+      }
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       container.classList.add('dragging');
     });
     svg.addEventListener('pointermove', e => {
       const f = toFeet(e.clientX, e.clientY);
       if (onCursor) onCursor(f);
+      if (e.pointerId === toolPointer) { tool && tool.move && tool.move(f, e); return; }
       const prev = pointers.get(e.pointerId);
       if (!prev) return;
       if (pointers.size === 1) {
@@ -127,6 +136,11 @@
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     });
     const release = e => {
+      if (e.pointerId === toolPointer) {
+        toolPointer = null;
+        tool && tool.up && tool.up(toFeet(e.clientX, e.clientY), e);
+        return;
+      }
       pointers.delete(e.pointerId);
       pinchDist = 0;
       if (!pointers.size) container.classList.remove('dragging');
@@ -148,6 +162,8 @@
       zoomOut: () => zoomAt(1 / 1.4),
       setLayer: (name, visible) => container.classList.toggle(`hide-${name}`, !visible),
       setGrid: on => container.classList.toggle('show-grid', on),
+      // tool: { down(pt), move(pt), up(pt) } with points in feet, or null to pan.
+      setTool: t => { tool = t; toolPointer = null; container.classList.toggle('drawing', !!t); },
     };
   }
 
