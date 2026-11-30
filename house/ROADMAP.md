@@ -11,17 +11,27 @@ Revise now never changes it; a markup asking for more room gets an explanation i
 ## Fixed elements
 
 - **Fireplace** on the north wall (x 4.5' to 9.5'): the room in front is a living space.
-- **Split level:** east of x = 37.5' is the lower wing, half a story down, with the
+- **Split level:** east of x = 35.5' is the lower wing, half a story down, with the
   second floor above it. No room crosses that line (`LEVEL_X`).
-- **Stair core** (x 32' to 37.5', y 11' to 25'): the flight UP runs east to the
-  second-floor landing; the flight DOWN runs south to the lower wing. Fixed in every
-  layout; `validateLayout` rejects moving it unless `{ allowStairMove: true }`.
+- **Stair core** (main floor x 32' to 35.5', y 11' to 25'): the flight UP runs east,
+  over the lower wing's edge, to the second-floor landing at 37.5'; the flight DOWN runs
+  south to the lower wing. Fixed; `validateLayout` rejects moving it unless `{ allowStairMove: true }`.
 - **Main-floor hall** (y 11' to 16'): reaches both flights and the living spaces.
 - **Lower wing:** rooms stacked north to south, entered at the foot of the stair
   down. Walk-through rule: through a family room, or a bedroom only to its own bath.
 - **Second floor** (from the owner's sketch): over the east end from x 37.5', a bedroom
   at each end and a landing band between (`UPPER`). Drawn dashed (Upstairs layer).
-  Open questions: the small space mid-landing, and the second door into each bedroom.
+  The landing band holds the landing and two bedroom closets, one opening into each bedroom.
+
+## Options are small changes (`js/layout-edits.js`)
+
+Options start from `EXISTING_ROOMS`, today's house as rectangles (shown as "Existing
+(simplified)"), and apply 1 to 3 edits: change a use, swap two uses, rearrange several uses,
+remove a wall, move a wall, or carve a small room out of a bigger one. Each edit must keep the
+plan valid and walkable, keep one kitchen, a full bath, a living space and a ground-floor
+bedroom, and add no kind of rule problem the existing house doesn't have. Revisions for markups
+are built the same way with `applyEdits([...])` and store their change list and highlights.
+The full-redesign generator (`generateLayout`) is still in the code but no longer shown.
 
 ## Marking up plans (built, v3)
 

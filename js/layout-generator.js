@@ -17,14 +17,15 @@
   // this outline, and validateLayout rejects changes unless allowFootprintChange.
   const FOOTPRINT = { x: 0, y: 0, w: 47, h: 25 };
   const NOTCH = { type: 'outside', name: 'Exterior stair', x: 0, y: 13, w: 7.5, h: 12 };
-  // The house is a split level. East of x = 37.5' is the lower wing, half a story down,
-  // with the second floor above it. No room may cross that line.
-  const LEVEL_X = 37.5;
-  // The stair core, from the permit drawing and the owner: a short flight UP runs east
-  // from x 32' to the second-floor landing (y 11' to 14.5'), and a flight DOWN runs south
-  // between x 32' and 35.5' to the lower wing. Fixed in every layout.
+  // The house is a split level. East of x = 35.5' (owner, 2026-11-29) is the lower wing,
+  // half a story down, with the second floor above its east part. No room crosses it.
+  const LEVEL_X = 35.5;
+  // The stair core, from the permit drawing and the owner: on the main floor a room from
+  // x 32' to 35.5'. The short flight UP runs east to the second-floor landing at 37.5'
+  // (passing over the lower wing's west edge); the flight DOWN runs south to the lower
+  // wing. Fixed in every layout.
   const STAIR = {
-    type: 'stair', name: 'Stairs', x: 32, y: 11, w: 5.5, h: 14,
+    type: 'stair', name: 'Stairs', x: 32, y: 11, w: 3.5, h: 14,
     up: { x0: 32, x1: 37.5, y0: 11, y1: 14.5 },
     down: { x0: 32, x1: 35.5, y0: 16, y1: 24.5 },
   };
@@ -38,11 +39,13 @@
     approximate: true,
     source: 'owner sketch',
     footprint: { x: 37.5, y: 0, w: 9.5, h: 25 },
+    // Landing at the west end of the band; the rest is two bedroom closets in line
+    // with it, each opening into its own bedroom (owner, 2026-11-29).
     rooms: [
       { type: 'bedroom', name: 'Bedroom (up)', x: 37.5, y: 0, w: 9.5, h: 11 },
       { type: 'hall', name: 'Landing', x: 37.5, y: 11, w: 3.5, h: 3.5 },
-      { type: 'unknown', name: '', x: 41, y: 11, w: 2.5, h: 3.5 },
-      { type: 'hall', name: 'Landing', x: 43.5, y: 11, w: 3.5, h: 3.5 },
+      { type: 'closet', name: 'Closet', x: 41, y: 11, w: 2.5, h: 3.5 },
+      { type: 'closet', name: 'Closet', x: 43.5, y: 11, w: 3.5, h: 3.5 },
       { type: 'bedroom', name: 'Bedroom (up)', x: 37.5, y: 14.5, w: 9.5, h: 10.5 },
     ],
     // Door openings on the bedroom walls; `into` is the side the door swings toward.
@@ -77,6 +80,10 @@
     outside:  { minSide: 0,  minArea: 0,   zone: 'outside' },     // the stair corner: not part of the house
     stair:    { minSide: 3,  minArea: 0,   zone: 'circulation' }, // the fixed stair core
     family:   { minSide: 8.5, minArea: 90, zone: 'private' },     // lower-wing family room
+    den:      { minSide: 6,  minArea: 50,  zone: 'private' },
+    'half-bath': { minSide: 3, minArea: 15, zone: 'service' },
+    closet:   { minSide: 2,  minArea: 6,   zone: 'service' },
+    pantry:   { minSide: 2,  minArea: 6,   zone: 'service' },
   };
 
   function rng(seed) {
@@ -219,7 +226,7 @@
     }
     const lower = rooms.filter(r => r.x >= LEVEL_X - E && r.type !== 'outside');
     for (const r of rooms.filter(q => (RULES[q.type].zone === 'private' || RULES[q.type].zone === 'service') && !lower.includes(q))) {
-      const onHall = hall && (Math.abs(r.y + r.h - hall.y) < E || Math.abs(r.y - (hall.y + hall.h)) < E) && overlap(r.x, r.x + r.w, hall.x, hall.x + hall.w) > 2;
+      const onHall = hall && (Math.abs(r.y + r.h - hall.y) < E || Math.abs(r.y - (hall.y + hall.h)) < E) && overlap(r.x, r.x + r.w, hall.x, hall.x + hall.w) >= 3;
       if (!onHall) out.push(`${r.name} has no wall on the hall`);
     }
     // Lower wing: start from rooms on the stair core's east wall below the up flight.

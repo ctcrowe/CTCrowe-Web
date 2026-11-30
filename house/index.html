@@ -26,12 +26,13 @@
   <main class="wrap plan-page">
     <p class="eyebrow">House projects</p>
     <h1>1603 Parker St</h1>
-    <p class="lede">Layout options for the house. Each generated option fits a room program into the existing footprint (47' × 25', less the exterior stair corner) from a seed. The footprint and the stair to the second floor stay locked; the east wing is half a level down, and the upstairs (2 bedrooms, from your sketch) can be shown dashed with the Upstairs layer. Pick a card to see it on the site.</p>
+    <p class="lede">Options for the house as small changes to what's there today: each one is the existing plan with one to three edits, listed under its name and tagged on the drawing. The footprint, fireplace, stairs and the half-level change to the east wing stay as they are; the upstairs (from your sketch) shows with the Upstairs layer.</p>
 
     <div class="selected-head">
       <div>
         <h2 id="selected-name">Existing plan</h2>
         <p id="selected-summary" class="selected-summary">As drawn on the permit set.</p>
+        <ol id="selected-changes" class="selected-changes" hidden></ol>
         <ul id="selected-warnings" class="selected-warnings" hidden></ul>
       </div>
     </div>
@@ -401,10 +402,10 @@
     </section>
 
     <p class="plan-notes">
-      Generated options are rough concept layouts for testing the generator: a public zone (living, kitchen, dining)
-      at one end, and bedrooms, bath and laundry off a hall at the other, with every room above a minimum size
-      (bedrooms 9', baths 5'). Doors, windows and furniture are placed by rules: furniture against walls, clear of
-      door swings, with room to walk in front. They haven't been checked against code, structure, or the existing stair and plumbing.
+      Options start from <b>Existing (simplified)</b>: today's rooms as rectangles, with alcoves and closets folded into the
+      rooms they open from. Each edit is checked: rooms keep their minimum sizes, every room can be reached, the house keeps one
+      kitchen, a full bath, a living space and a ground-floor bedroom, and no edit breaks a rule the house doesn't already
+      break. Doors, windows and furniture are placed by rules. None of this is checked against code or structure.
       Drag to pan, scroll or pinch to zoom. Coordinates are in feet from the house's northwest corner (x east, y south).
       The existing drawing comes from the permit PDF via <code>tools/pdf_to_svg.py</code>.
     </p>
@@ -422,6 +423,7 @@
   <script src="../js/plan-drafter.js"></script>
   <script src="../js/plan-markup.js"></script>
   <script src="../js/plan-revise.js"></script>
+  <script src="../js/layout-edits.js"></script>
   <script>
     (function () {
       // The drawing is embedded in this page, so it works opened straight from disk.
@@ -471,17 +473,15 @@
       };
 
       // First set: the first seed for each distinct program, so the cards differ.
-      function takeSeeds(count, distinct) {
-        const seen = new Set(options.map(o => o.layout && o.layout.summary));
+      // Options are the existing plan plus 1-3 small edits; skip repeats of the same edits.
+      function takeSeeds(count) {
+        const seen = new Set(options.map(o => o.editSummary).filter(Boolean));
         const out = [];
-        const start = nextSeed;
-        while (out.length < count && nextSeed < 10000) {
-          const layout = G.generateLayout(nextSeed++);
-          if (byKey.has(`seed-${layout.seed}`)) continue;
-          // Prefer new programs, but stop insisting once they run out.
-          if (distinct && seen.has(layout.summary) && nextSeed - start < 60) continue;
-          seen.add(layout.summary);
-          out.push(layout);
+        for (let tries = 0; out.length < count && tries < 200 && nextSeed < 10000; tries++) {
+          const opt = LayoutEdits.generateOption(nextSeed++);
+          if (byKey.has(`seed-${opt.seed}`) || !opt.changes.length || seen.has(opt.summary)) continue;
+          seen.add(opt.summary);
+          out.push(opt);
         }
         return out;
       }
@@ -494,7 +494,7 @@
         if (typeof inner === 'string') svg.innerHTML = inner; else if (inner) svg.append(inner);
         return svg;
       }
-      const draftThumb = layout => thumbSvg(layout ? PlanDrafter.renderDraft(PlanDrafter.draftLayout(layout), { areas: false }) : '', HOUSE_BOX);
+      const draftThumb = (layout, highlight = []) => thumbSvg(layout ? PlanDrafter.renderDraft(PlanDrafter.draftLayout(layout), { areas: false, highlight }) : '', HOUSE_BOX);
 
       function renderCard(option) {
         const btn = option.card || document.createElement('button');
@@ -530,19 +530,22 @@
         return option;
       }
 
-      function addGenerated(layout) {
-        const rooms = layout.rooms.filter(r => r.type !== 'hall' && r.type !== 'outside').length;
+      function addGenerated(opt) {
+        const n = opt.changes.length;
         return addOption({
-          key: `seed-${layout.seed}`, family: `seed-${layout.seed}`, layout, warnings: [],
-          name: `Option ${layout.seed}`, meta: layout.summary, stats: `seed ${layout.seed} · ${rooms} rooms`,
-          thumb: draftThumb(layout),
+          key: `seed-${opt.seed}`, family: `seed-${opt.seed}`, layout: opt.layout, warnings: [],
+          changes: opt.changes, highlight: opt.highlight, editSummary: opt.summary,
+          name: `Option ${opt.seed}`, meta: opt.changes[0].desc + (n > 1 ? ` (+${n - 1} more)` : ''),
+          stats: `${n} ${n === 1 ? 'change' : 'changes'} to the existing plan`,
+          summaryLine: summaryOf(opt.layout),
+          thumb: draftThumb(opt.layout, opt.highlight),
         });
       }
 
       function select(option) {
         selected = option;
         options.forEach(o => o.card.setAttribute('aria-pressed', String(o === option)));
-        viewer.overlay.innerHTML = option.layout ? PlanDrafter.renderDraft(PlanDrafter.draftLayout(option.layout)) : '';
+        viewer.overlay.innerHTML = option.layout ? PlanDrafter.renderDraft(PlanDrafter.draftLayout(option.layout), { highlight: option.highlight || [] }) : '';
         // Generated layouts replace the existing walls; the existing plan shows them.
         const showExisting = !option.layout && option.key === 'existing';
         document.getElementById('layer-plan').checked = showExisting;
@@ -553,8 +556,10 @@
 
         document.getElementById('selected-name').textContent = option.name;
         document.getElementById('selected-summary').textContent = option.summaryLine || (option.layout
-          ? `${option.layout.summary || summaryOf(option.layout)} · seed ${option.layout.seed}`
-          : 'As drawn on the permit set.');
+          ? summaryOf(option.layout) : 'As drawn on the permit set.');
+        const list = document.getElementById('selected-changes');
+        list.replaceChildren(...(option.changes || []).map(c => Object.assign(document.createElement('li'), { textContent: c.desc })));
+        list.hidden = !(option.changes || []).length;
         const warn = document.getElementById('selected-warnings');
         warn.replaceChildren(...(option.warnings || []).map(w => Object.assign(document.createElement('li'), { textContent: w })));
         warn.hidden = !(option.warnings || []).length;
@@ -569,7 +574,7 @@
         const seedMatch = location.hash.match(/^#seed-(\d+)$/);
         if (seedMatch) {
           const seed = Number(seedMatch[1]);
-          select(byKey.get(`seed-${seed}`) || addGenerated(G.generateLayout(seed)));
+          select(byKey.get(`seed-${seed}`) || addGenerated(LayoutEdits.generateOption(seed)));
           return true;
         }
         const planMatch = location.hash.match(/^#(plan-[A-Za-z0-9_-]+)$/);
@@ -609,8 +614,11 @@
         const parentKey = typeof data.parentKey === 'string' ? data.parentKey : '';
         let parent = byKey.get(parentKey);
         const parentSeed = parentKey.match(/^seed-(\d+)$/);
-        if (!parent && parentSeed) parent = addGenerated(G.generateLayout(Number(parentSeed[1])));
+        if (!parent && parentSeed) parent = addGenerated(LayoutEdits.generateOption(Number(parentSeed[1])));
         const v = G.validateLayout(data.layout);
+        // Only show problems this revision adds; the existing house has some of its own.
+        const inherited = new Set(G.validateLayout(LayoutEdits.existingLayout()).warnings);
+        if (v.layout) v.warnings = v.warnings.filter(w => !inherited.has(w));
         const name = (typeof data.name === 'string' && data.name.trim()) ? data.name.slice(0, 60) : `${parent ? parent.name : 'Plan'} · revision`;
         const summary = v.layout ? summaryOf(v.layout) : `Can't draw: ${v.errors[0]}`;
         const option = existingOption || { key, family: parent ? parent.family : key };
@@ -620,7 +628,9 @@
           stats: `revision of ${parent ? parent.name : 'a plan'}${v.warnings.length ? ` · ${v.warnings.length} rule ${v.warnings.length === 1 ? 'warning' : 'warnings'}` : ''}`,
           summaryLine: `${summary} · revision of ${parent ? parent.name : 'a plan'}`,
           note: typeof data.note === 'string' ? data.note : '',
-          thumb: draftThumb(v.layout),
+          changes: Array.isArray(data.changes) ? data.changes.filter(c => c && typeof c.desc === 'string').slice(0, 10).map(c => ({ desc: c.desc.slice(0, 200) })) : [],
+          highlight: Array.isArray(data.highlight) ? data.highlight.filter(h => h && typeof h.name === 'string').slice(0, 20).map(h => ({ name: h.name, n: Number(h.n) || 0 })) : [],
+          thumb: draftThumb(v.layout, Array.isArray(data.highlight) ? data.highlight.filter(h => h && typeof h.name === 'string').map(h => ({ name: h.name, n: Number(h.n) || 0 })) : []),
         });
         if (existingOption) { renderCard(option); if (selected === option) select(option); }
         else addOption(option);
@@ -1034,8 +1044,14 @@
         name: 'Existing plan', meta: 'As drawn on the permit set', stats: "47' × 25' footprint",
         thumb: thumbSvg(existingArt, HOUSE_BOX),
       });
-      takeSeeds(7, true).forEach(addGenerated);
-      document.getElementById('more-options').addEventListener('click', () => takeSeeds(4, false).forEach(addGenerated));
+      addOption({
+        key: 'model', family: 'existing', layout: LayoutEdits.existingLayout(), warnings: [],
+        name: 'Existing (simplified)', meta: 'Today\'s rooms as rectangles: the starting point for every option',
+        stats: 'mark it up if a room is off', summaryLine: 'The existing house as the options see it',
+        thumb: draftThumb(LayoutEdits.existingLayout()),
+      });
+      takeSeeds(6).forEach(addGenerated);
+      document.getElementById('more-options').addEventListener('click', () => takeSeeds(4).forEach(addGenerated));
       if (!selectFromHash()) select(byKey.get('existing'));
       window.addEventListener('hashchange', selectFromHash);
       enableMarkup();

@@ -21,7 +21,7 @@
   const INK = '#666666';
   const W = { wall: 0.158, door: 0.079, fine: 0.04, light: 0.029 };
 
-  const DOOR_WIDTH = { primary: 2.67, bedroom: 2.67, bath: 2.5, laundry: 2.5, family: 2.67 };
+  const DOOR_WIDTH = { primary: 2.67, bedroom: 2.67, bath: 2.5, laundry: 2.5, family: 2.67, den: 2.67, 'half-bath': 2.33, closet: 2, pantry: 2.5 };
   const WINDOW_WIDTH = { 'kitchen-living': 6, living: 6, kitchen: 3, dining: 4, primary: 4, bedroom: 3.5, bath: 2 };
 
   const near = (a, b) => Math.abs(a - b) < EPS;
@@ -247,6 +247,49 @@
         swing: { room: entryRoom.id, side: entrySide, hinge: nearEnd ? 'b' : 'a', width } });
     }
 
+    // Any room still unreachable from the front door gets an opening from a reachable
+    // neighbour: the hall first, then living spaces, then any room (the stairs only for
+    // the lower wing). Existing and edited plans don't always follow the hall rule.
+    const entry = openings.find(o => o.kind === 'entry');
+    const reachable = () => {
+      const seen = new Set(entry ? [entry.rooms[0].id] : []);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const o of openings) {
+          if (o.rooms.length !== 2) continue;
+          const [a, b] = o.rooms.map(x => x.id);
+          if (seen.has(a) !== seen.has(b)) { seen.add(a); seen.add(b); grew = true; }
+        }
+      }
+      return seen;
+    };
+    const rank = (r, q) => (q.type === 'hall' ? 0 : q.zone === 'public' ? 1 : q.type === 'stair' ? (r.lower ? 1.5 : 9) : 2);
+    for (let guard = 0; guard < rooms.length; guard++) {
+      const seen = reachable();
+      const r = rooms.find(q => !seen.has(q.id));
+      if (!r) break;
+      const nbrs = rooms.filter(q => seen.has(q.id) && sharedWall(r, q) && rank(r, q) < 9).sort((p, q) => rank(r, p) - rank(r, q));
+      let added = false;
+      for (const q of nbrs) {
+        const w = sharedWall(r, q);
+        const [s0, s1] = commonSpan(r.id, q.id);
+        if (r.zone === 'public' && q.zone === 'public') {
+          const width = Math.min(5, s1 - s0 - 1.5);
+          if (width < 3) continue;
+          const mid = (s0 + s1) / 2;
+          interiorOpening(r.id, q.id, 'cased', mid - width / 2, mid + width / 2);
+        } else {
+          const width = Math.min(DOOR_WIDTH[r.type] || 2.67, s1 - s0 - 2 * JAMB);
+          if (width < 2) continue;
+          interiorOpening(r.id, q.id, 'door', s0 + JAMB, s0 + JAMB + width, { swing: { room: r.id, side: w.sideA, hinge: 'a', width } });
+        }
+        added = true;
+        break;
+      }
+      if (!added) break; // nothing fits: leave it (validation reports it)
+    }
+
     // Windows centered on each exterior wall, clear of the front door.
     rooms.forEach((r, i) => {
       const want = WINDOW_WIDTH[r.type];
@@ -408,8 +451,13 @@
       case 'primary': bed(5, 6.67, ['left', 'right']); break;
       case 'bedroom': bed(4.5, 6.25, ['right', 'left']); break;
       case 'living': case 'family': sofa(); break;
+      case 'den': placeOnWall(ctx, { kind: 'sofa', w: 6, d: 3, clear: 3, prefer: 'center' }); break;
+      case 'half-bath':
+        placeOnWall(ctx, { kind: 'toilet', w: 1.75, d: 2.4, clear: 1.5, prefer: 'corner' });
+        placeOnWall(ctx, { kind: 'vanity', w: 1.75, d: 1.4, clear: 1.25, prefer: 'corner' });
+        break;
       case 'kitchen-living': counter(); sofa(); break;
-      case 'kitchen': counter(); break;
+      case 'kitchen': counter(); if (room.area >= 200) placeTable(ctx); break;
       case 'dining': placeTable(ctx); break;
       case 'bath': {
         // Tub across the narrow end when it fits wall to wall.
@@ -462,6 +510,7 @@
     });
     const hall = rooms.find(r => r.type === 'hall');
     hall.id = rooms.indexOf(hall);
+    if (layout.levels && layout.levels.changeX != null) rooms.forEach(r => { r.lower = r.x >= layout.levels.changeX - EPS; });
     const openings = buildOpenings(rooms, F, layout.fixtures || [], layout.levels || null);
     const bare = r => r.type === 'hall' || r.type === 'stair';
     rooms.forEach(r => { r.furniture = bare(r) ? [] : furnish(r, openings); });
@@ -662,6 +711,13 @@
     const I = room.interior, TREAD = 11 / 12;
     const clip = f => ({ x0: Math.max(f.x0, I.x0), x1: Math.min(f.x1, I.x1), y0: Math.max(f.y0, I.y0), y1: Math.min(f.y1, I.y1) });
     const up = clip(st.up), dn = clip(st.down);
+    let over = '';
+    if (st.up.x1 > I.x1 + 0.3) {
+      // The part of the up flight beyond the stair room passes overhead: dashed.
+      const x0 = I.x1 + 0.4;
+      over += `M${n3(x0)} ${n3(up.y0)}H${n3(st.up.x1)}M${n3(x0)} ${n3(up.y1)}H${n3(st.up.x1)}`;
+      for (let x = up.x1 + 0.6; x < st.up.x1; x += TREAD) over += line(x, up.y0, x, up.y1);
+    }
     let d = '';
     // Up flight: risers across the band, run west to east; outline the flight.
     d += `M${n3(up.x0)} ${n3(up.y0)}H${n3(up.x1)}M${n3(up.x0)} ${n3(up.y1)}H${n3(up.x1)}`;
@@ -675,6 +731,7 @@
     d += line(dx, dn.y0 + 0.3, dx, dn.y1 - 0.3) + line(dx - 0.35, dn.y1 - 0.85, dx, dn.y1 - 0.3) + line(dx + 0.35, dn.y1 - 0.85, dx, dn.y1 - 0.3);
     const txt = (x, y, t, anchor = 'middle') => `<text class="draft-stair-up" x="${n3(x)}" y="${n3(y)}" font-size="0.75" font-style="italic" text-anchor="${anchor}" fill="#000" font-family="'Arial Narrow', Arial, sans-serif">${t}</text>`;
     return `<path class="draft-stair" fill="none" stroke="${INK}" stroke-width="${W.fine}" d="${d}"/>` +
+      (over ? `<path class="draft-stair-over" fill="none" stroke="${INK}" stroke-width="${W.light}" stroke-dasharray="0.4 0.25" d="${over}"/>` : '') +
       txt(up.x0 + 0.35, uy - 0.45, 'UP', 'start') + txt(dx + 0.15, dn.y0 - 0.2 + 1.2, 'DN', 'start');
   }
 
@@ -701,6 +758,9 @@
       `<path d="M${n3(F.x)} ${n3(F.y)}h${n3(F.w)}v${n3(F.h)}h${n3(-F.w)}Z" fill="none" stroke="#2f5d8a" stroke-width="0.12" ${dash}/>`,
       `<path d="${d}" fill="none" stroke="#2f5d8a" stroke-width="0.05" ${dash}/>`,
       doors ? `<path class="upper-doors" d="${doors}" fill="none" stroke="#2f5d8a" stroke-width="0.035" ${dash}/>` : ''];
+    for (const r of upper.rooms.filter(q => q.type === 'closet')) {
+      out.push(`<text x="${n3(r.x + r.w / 2)}" y="${n3(r.y + r.h / 2 + 0.25)}" font-size="0.6" font-style="italic" text-anchor="middle" fill="#2f5d8a" font-family="'Arial Narrow', Arial, sans-serif">CL.</text>`);
+    }
     for (const r of upper.rooms.filter(q => q.type === 'bedroom')) {
       out.push(`<text x="${n3(r.x + r.w / 2)}" y="${n3(r.y + r.h / 2 - 0.2)}" font-size="0.85" font-style="italic" text-anchor="middle" fill="#2f5d8a" font-family="'Arial Narrow', Arial, sans-serif">${r.name.toUpperCase().replace(/[&<>"]/g, '')}</text>` +
         `<text x="${n3(r.x + r.w / 2)}" y="${n3(r.y + r.h / 2 + 0.8)}" font-size="0.65" font-style="italic" text-anchor="middle" fill="#2f5d8a" font-family="'Arial Narrow', Arial, sans-serif">≈${feetIn(r.w)} × ${feetIn(r.h)}${upper.approximate ? ' (APPROX.)' : ''}</text>`);
@@ -710,7 +770,22 @@
     return out.join('');
   }
 
-  function renderDraft(draft, { labels = true, areas = true } = {}) {
+  // highlight: [{ name, n }] — rooms changed by an option, tagged with the change number.
+  function highlightSvg(draft, highlight) {
+    const ACC = '#c2502b';
+    const out = [];
+    for (const h of highlight) {
+      const r = draft.rooms.find(q => q.name === h.name);
+      if (!r) continue;
+      const I = r.interior;
+      out.push(`<rect x="${n3(I.x0 + 0.3)}" y="${n3(I.y0 + 0.3)}" width="${n3(I.x1 - I.x0 - 0.6)}" height="${n3(I.y1 - I.y0 - 0.6)}" fill="none" stroke="${ACC}" stroke-width="0.12" stroke-dasharray="0.5 0.3"/>`);
+      out.push(`<circle cx="${n3(I.x0 + 1.1)}" cy="${n3(I.y0 + 1.1)}" r="0.7" fill="${ACC}"/>` +
+        `<text x="${n3(I.x0 + 1.1)}" y="${n3(I.y0 + 1.42)}" font-size="0.9" font-weight="700" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif">${Number(h.n) || ''}</text>`);
+    }
+    return out.length ? `<g class="draft-highlight">${out.join('')}</g>` : '';
+  }
+
+  function renderDraft(draft, { labels = true, areas = true, highlight = [] } = {}) {
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const o = openingPaths(draft);
     const F = draft.footprint;
@@ -732,6 +807,7 @@
       }
     }
     parts.push('</g>');
+    parts.push(highlightSvg(draft, highlight));
     if (labels) {
       parts.push(`<g class="draft-labels" fill="#000" font-family="'Arial Narrow', Arial, sans-serif" font-style="italic" text-anchor="middle">`);
       for (const r of draft.rooms) {

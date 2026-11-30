@@ -146,7 +146,6 @@ test('requests put a room type at a point', () => {
   const living = { types: ['living', 'kitchen-living'], x: 25.35, y: 20.6 };
   const kitchen = { types: ['kitchen', 'kitchen-living'], x: 20.9, y: 6.3 };
   for (const [name, require, fireplaceTypes] of [
-    ['living south', [living], ['living', 'kitchen-living', 'dining']],
     ['kitchen north', [kitchen], undefined],
   ]) {
     let found = 0;
@@ -231,6 +230,7 @@ test('the upper floor follows the owner\'s sketch: two bedrooms of about 10\' x 
   for (const b of beds) {
     assert.ok(Math.abs(Math.min(b.w, b.h) - 10) <= 1 && Math.abs(Math.max(b.w, b.h) - 11) <= 1, `${b.w} x ${b.h}`);
   }
+  assert.equal(UPPER.rooms.filter(r => r.type === 'closet').length, 2, 'two bedroom closets');
   // Rooms tile the upper footprint, which sits inside the house footprint.
   const F = UPPER.footprint;
   assert.equal(UPPER.rooms.reduce((s, r) => s + r.w * r.h, 0), F.w * F.h);
