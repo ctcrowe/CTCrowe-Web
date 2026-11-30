@@ -11,7 +11,12 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.LayoutGenerator = api;
 })(typeof self !== 'undefined' ? self : this, function () {
+  // The house: 47' x 25' overall, minus the exterior-stair corner at the southwest
+  // (measured from the permit drawing: the west wall stops at 13', the stair corner
+  // is 7'-6" wide). The footprint and outside dimensions are LOCKED: layouts keep
+  // this outline, and validateLayout rejects changes unless allowFootprintChange.
   const FOOTPRINT = { x: 0, y: 0, w: 47, h: 25 };
+  const NOTCH = { type: 'outside', name: 'Exterior stair', x: 0, y: 13, w: 7.5, h: 12 };
   // The existing fireplace: a chimney on the north wall, measured from the permit
   // drawing (x 4.5' to 9.5', projecting 1'-1 1/2" outside). Every layout keeps it,
   // and the room in front of it must be a living space that spans the whole hearth.
@@ -32,6 +37,7 @@
     bath:     { minSide: 5,  minArea: 38,  zone: 'service' },
     laundry:  { minSide: 5,  minArea: 25,  zone: 'service' },
     hall:     { minSide: 3,  minArea: 0,   zone: 'circulation' },
+    outside:  { minSide: 0,  minArea: 0,   zone: 'outside' },     // the stair corner: not part of the house
   };
 
   function rng(seed) {
@@ -184,19 +190,38 @@
     const F = FOOTPRINT;
     const pubArea = sumArea(program.pub);
     const privArea = sumArea(program.north) + sumArea(program.south) + HALL_DEPTH * 22;
-    const pubW = Math.min(30, Math.max(16, program.minPubW || 0, snap(F.w * (pubArea / (pubArea + privArea)) * between(rand, 0.9, 1.1))));
+    const pubW = Math.min(30, Math.max(NOTCH.w + 9.5, program.minPubW || 0, snap(F.w * (pubArea / (pubArea + privArea)) * between(rand, 0.9, 1.1))));
     const privW = F.w - pubW;
     const pubX = program.publicSide === 'west' ? F.x : F.x + privW;
     const privX = program.publicSide === 'west' ? F.x + pubW : F.x;
 
     const rooms = [];
-    splitRooms({ x: pubX, y: F.y, w: pubW, h: F.h }, shuffle(program.pub, rand), rand, rooms);
+    // The stair corner sits at the west end, inside the living-space zone. Rectangles
+    // can only fill the L around it with a cut along its north edge: a full-width
+    // strip above it (where the fireplace is) and a block east of it.
+    const north = { x: pubX, y: F.y, w: pubW, h: NOTCH.y - F.y };
+    const south = { x: pubX + NOTCH.w, y: NOTCH.y, w: pubW - NOTCH.w, h: F.y + F.h - NOTCH.y };
+    const pub = shuffle(program.pub, rand);
+    const share = (north.w * north.h) / (north.w * north.h + south.w * south.h);
+    const total = sumArea(pub);
+    let k = 1, best = Infinity, acc = 0;
+    for (let i = 1; i < pub.length; i++) {
+      acc += pub[i - 1].target;
+      const score = Math.abs(acc / total - share) + rand() * 0.15;
+      if (score < best) { best = score; k = i; }
+    }
+    splitRooms(north, pub.slice(0, k), rand, rooms);
+    splitRooms(south, pub.slice(k), rand, rooms);
+    rooms.push({ ...NOTCH, target: 0 });
 
     // Private zone: north rooms | hall | south rooms. The hall runs the full zone
     // width, so it meets the public zone and every private room opens onto it.
     const usable = F.h - HALL_DEPTH;
     const n = sumArea(program.north), s = sumArea(program.south);
-    const northH = Math.min(usable - 9, Math.max(9, snap(usable * (n / (n + s)) * between(rand, 0.92, 1.08))));
+    // Usually split by area; sometimes anywhere that fits, so other band depths get tried
+    // (the hall has to line up with a living space, which the stair corner constrains).
+    const byArea = usable * (n / (n + s)) * between(rand, 0.92, 1.08);
+    const northH = Math.min(usable - 9, Math.max(9, snap(rand() < 0.6 ? byArea : between(rand, 9, usable - 9))));
     splitRooms({ x: privX, y: F.y, w: privW, h: northH }, shuffle(program.north, rand), rand, rooms, [true]);
     rooms.push({ type: 'hall', name: 'Hall', target: 0, x: privX, y: F.y + northH, w: privW, h: HALL_DEPTH });
     splitRooms({ x: privX, y: F.y + northH + HALL_DEPTH, w: privW, h: usable - northH }, shuffle(program.south, rand), rand, rooms, [true]);
@@ -213,7 +238,7 @@
   function generateLayout(seed, { maxAttempts = 400, require = [], fireplaceTypes = FIREPLACE_ROOMS, program: pinned = {} } = {}) {
     const rand = rng(seed);
     // The fireplace is at the west end, so the living spaces go there.
-    const fixed = { publicSide: 'west', ...pinned };
+    const fixed = { ...pinned, publicSide: 'west' };
     // Requested living spaces must fall inside the living zone: widen it to reach them.
     const publicTypes = Object.keys(RULES).filter(t => RULES[t].zone === 'public');
     const reach = Math.max(0, ...require.filter(q => q.types.every(t => publicTypes.includes(t))).map(q => snap(q.x + 1.5)));
@@ -253,7 +278,7 @@
   // Returns { layout, errors, warnings }: errors mean it can't be drawn; warnings
   // are rule breaks (room sizes, hall access) worth showing but still drawable.
   // `layout` is a clean copy with zone and area filled in.
-  function validateLayout(input) {
+  function validateLayout(input, { allowFootprintChange = false } = {}) {
     const errors = [], warnings = [];
     const num = v => typeof v === 'number' && Number.isFinite(v);
     if (!input || typeof input !== 'object' || !Array.isArray(input.rooms) || !input.rooms.length) {
@@ -271,6 +296,15 @@
     }
     if (errors.length) return { layout: null, errors, warnings };
     const E = 1e-6;
+    if (!allowFootprintChange) {
+      if ([F.x - FOOTPRINT.x, F.y - FOOTPRINT.y, F.w - FOOTPRINT.w, F.h - FOOTPRINT.h].some(d => Math.abs(d) > E)) {
+        errors.push(`The footprint is locked at ${FOOTPRINT.w}' x ${FOOTPRINT.h}'`);
+      }
+      const notch = rooms.filter(r => r.type === 'outside');
+      const exact = notch.length === 1 && ['x', 'y', 'w', 'h'].every(k => Math.abs(notch[0][k] - NOTCH[k]) < E);
+      if (!exact) errors.push('The exterior stair corner (southwest, 7\'-6" x 12\') must stay outside the house');
+      if (errors.length) return { layout: null, errors, warnings };
+    }
     for (const r of rooms) {
       if (r.x < F.x - E || r.y < F.y - E || r.x + r.w > F.x + F.w + E || r.y + r.h > F.y + F.h + E) errors.push(`${r.name} extends outside the footprint`);
     }
@@ -300,5 +334,7 @@
     return { layout: { seed: input.seed ?? null, footprint: { x: F.x, y: F.y, w: F.w, h: F.h }, fixtures: [{ ...FIREPLACE }], program, rooms }, errors, warnings };
   }
 
-  return { FOOTPRINT, FIREPLACE, RULES, generateLayout, validateLayout, fireplaceRoom, feetInches, violations };
+  const houseArea = rooms => rooms.filter(r => r.type !== 'outside').reduce((t, r) => t + r.w * r.h, 0);
+
+  return { FOOTPRINT, NOTCH, FIREPLACE, RULES, generateLayout, validateLayout, fireplaceRoom, houseArea, feetInches, violations };
 });

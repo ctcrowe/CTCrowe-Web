@@ -1,5 +1,13 @@
 # 1603 Parker St layout options: roadmap and workflows
 
+## The footprint is locked
+
+The house footprint and outside dimensions do not change: 47' x 25' overall, less the
+exterior-stair corner at the southwest (x 0 to 7.5, y 13 to 25, a room of type
+`outside` in every layout). `validateLayout` rejects any change unless called with
+`{ allowFootprintChange: true }`, which is only for an explicit request from the owner.
+Revise now never changes it; a markup asking for more room gets an explanation instead.
+
 ## Marking up plans (built, v3)
 
 The published Artifact version of `house/index.html` (not ccrowe.com, which has no

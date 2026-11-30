@@ -161,3 +161,29 @@ test('requests put a room type at a point', () => {
     assert.ok(found >= 10, `${name}: only ${found} of 40 seeds met the request`);
   }
 });
+
+const { NOTCH, houseArea } = require('../js/layout-generator.js');
+
+test('the footprint is locked: every layout keeps the exterior stair corner outside', () => {
+  for (const seed of SEEDS) {
+    const L = generateLayout(seed);
+    assert.deepEqual(L.footprint, FOOTPRINT);
+    const notch = L.rooms.filter(r => r.type === 'outside');
+    assert.equal(notch.length, 1, `seed ${seed}`);
+    for (const k of ['x', 'y', 'w', 'h']) assert.equal(notch[0][k], NOTCH[k], `seed ${seed}: stair corner ${k}`);
+    assert.equal(houseArea(L.rooms), 47 * 25 - 7.5 * 12, `seed ${seed}: house area`);
+  }
+});
+
+test('validateLayout rejects footprint changes unless explicitly allowed', () => {
+  const L = generateLayout(2);
+  const notch = L.rooms.find(r => r.type === 'outside');
+  // Fill the stair corner by turning it into a room.
+  const filled = { ...L, rooms: L.rooms.map(r => (r === notch ? { ...r, type: 'laundry', name: 'Laundry 2' } : r)) };
+  assert.match(validateLayout(filled).errors.join(), /exterior stair corner/);
+  // A bigger footprint.
+  const bigger = { ...L, footprint: { ...L.footprint, w: 50 }, rooms: [...L.rooms, { type: 'living', name: 'Den', x: 47, y: 0, w: 3, h: 25 }] };
+  assert.match(validateLayout(bigger).errors.join(), /footprint is locked/);
+  // Explicitly allowed: no lock errors.
+  assert.ok(!/locked|stair corner/.test(validateLayout(filled, { allowFootprintChange: true }).errors.join()));
+});

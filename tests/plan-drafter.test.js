@@ -141,3 +141,23 @@ test('the fireplace is drafted, with windows, doors and furniture clear of it', 
   assert.match(svg, /class="draft-fireplace"/);
   assert.match(svg, /fill="url\(#fp-hatch\)"/);
 });
+
+test('walls, windows and doors follow the L-shaped footprint (nothing inside the stair corner)', () => {
+  const inNotch = (x, y) => x < 7.5 - 1e-6 && y > 13 + 1e-6;
+  for (const d of drafts.slice(0, 60)) {
+    assert.equal(d.rooms.some(r => r.type === 'outside'), false, 'the stair corner is not a room');
+    const svg = renderDraft(d, { labels: false });
+    const wall = svg.match(/class="draft-wall"[^>]*d="([^"]+)"/)[1];
+    for (const [, x, y] of wall.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)) {
+      assert.ok(!inNotch(+x, +y), `seed ${d.seed}: wall point (${x}, ${y}) inside the stair corner`);
+    }
+    for (const o of d.openings) {
+      const r = d.rooms[o.rooms[0].id];
+      const mid = (o.a + o.b) / 2;
+      const [x, y] = o.orient === 'h' ? [mid, (o.faces[0] + o.faces[1]) / 2] : [(o.faces[0] + o.faces[1]) / 2, mid];
+      assert.ok(!inNotch(x, y), `seed ${d.seed}: ${o.kind} of ${r.name} inside the stair corner`);
+    }
+    const entry = d.openings.find(o => o.kind === 'entry');
+    assert.ok(entry.exterior === 'S' || entry.exterior === 'W');
+  }
+});

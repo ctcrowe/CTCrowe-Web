@@ -30,13 +30,50 @@
   const n3 = v => +(+v).toFixed(3);
 
   // ── Geometry ──
-  function interiorOf(r, F) {
-    return {
-      x0: r.x + (near(r.x, F.x) ? EXT : INT / 2),
-      x1: r.x + r.w - (near(r.x + r.w, F.x + F.w) ? EXT : INT / 2),
-      y0: r.y + (near(r.y, F.y) ? EXT : INT / 2),
-      y1: r.y + r.h - (near(r.y + r.h, F.y + F.h) ? EXT : INT / 2),
-    };
+  // Split each side of a room into exterior and interior stretches. A stretch is
+  // exterior where it lies on the footprint edge or faces an "outside" area (the
+  // exterior-stair corner), so walls follow the real L-shaped outline.
+  function sideSegments(r, side, outside, F) {
+    const horiz = side === 'N' || side === 'S';
+    const c = { N: r.y, S: r.y + r.h, W: r.x, E: r.x + r.w }[side];
+    const [a0, a1] = horiz ? [r.x, r.x + r.w] : [r.y, r.y + r.h];
+    const edge = { N: F.y, S: F.y + F.h, W: F.x, E: F.x + F.w }[side];
+    if (near(c, edge)) return [{ a: a0, b: a1, ext: true }];
+    const ext = [];
+    for (const o of outside) {
+      const oc = { N: o.y + o.h, S: o.y, W: o.x + o.w, E: o.x }[side];
+      if (!near(oc, c)) continue;
+      const [o0, o1] = horiz ? [o.x, o.x + o.w] : [o.y, o.y + o.h];
+      const lo = Math.max(a0, o0), hi = Math.min(a1, o1);
+      if (hi - lo > EPS) ext.push([lo, hi]);
+    }
+    ext.sort((p, q) => p[0] - q[0]);
+    const segs = [];
+    let u = a0;
+    for (const [lo, hi] of ext) {
+      if (lo - u > EPS) segs.push({ a: u, b: lo, ext: false });
+      segs.push({ a: lo, b: hi, ext: true });
+      u = hi;
+    }
+    if (a1 - u > EPS) segs.push({ a: u, b: a1, ext: false });
+    return segs;
+  }
+
+  // Interior rectangle: inset by the exterior wall wherever any part of a side is exterior.
+  function interiorOf(r) {
+    const inset = side => (r.segs[side].some(g => g.ext) ? EXT : INT / 2);
+    return { x0: r.x + inset('W'), x1: r.x + r.w - inset('E'), y0: r.y + inset('N'), y1: r.y + r.h - inset('S') };
+  }
+
+  // Exterior wall faces for an opening on a room side: [outer, inner] coordinates.
+  function extFaces(r, side) {
+    return { N: [r.y, r.y + EXT], S: [r.y + r.h - EXT, r.y + r.h], W: [r.x, r.x + EXT], E: [r.x + r.w - EXT, r.x + r.w] }[side];
+  }
+
+  // Exterior stretches of a side, clipped to the room's interior span.
+  function extRanges(r, side) {
+    const [s0, s1] = r.faces[side].span;
+    return r.segs[side].filter(g => g.ext).map(g => [Math.max(g.a, s0), Math.min(g.b, s1)]).filter(([p, q]) => q - p > EPS);
   }
 
   // The four interior faces of a room. `orient` is the wall direction:
@@ -71,13 +108,8 @@
     return null;
   }
 
-  function exteriorSides(r, F) {
-    const out = [];
-    if (near(r.y, F.y)) out.push('N');
-    if (near(r.y + r.h, F.y + F.h)) out.push('S');
-    if (near(r.x, F.x)) out.push('W');
-    if (near(r.x + r.w, F.x + F.w)) out.push('E');
-    return out;
+  function exteriorSides(r) {
+    return ['N', 'S', 'W', 'E'].filter(side => r.segs[side].some(g => g.ext));
   }
 
   // ── Openings ──
@@ -147,23 +179,28 @@
     // Front door on a street side: Parker St (south), then California St (west).
     // Living spaces first; the door sits near the inner end of the wall so the
     // rest of the wall stays free for furniture.
-    const exteriorFaces = side => ({
-      N: [F.y, F.y + EXT], S: [F.y + F.h - EXT, F.y + F.h], W: [F.x, F.x + EXT], E: [F.x + F.w - EXT, F.x + F.w],
-    })[side];
+    // Front door: only on a street side (the footprint edge), not facing the stair corner.
+    const streetRange = (r, side) => {
+      const edge = { N: F.y, S: F.y + F.h, W: F.x, E: F.x + F.w }[side];
+      const c = { N: r.y, S: r.y + r.h, W: r.x, E: r.x + r.w }[side];
+      if (!near(c, edge)) return null;
+      const [s0, s1] = r.faces[side].span;
+      return s1 - s0 >= 5 ? [s0, s1] : null;
+    };
     const pub = rooms.filter(r => r.zone === 'public');
     const isLiving = r => r.type === 'living' || r.type === 'kitchen-living';
     let entryRoom, entrySide;
     for (const [test, side] of [[isLiving, 'S'], [isLiving, 'W'], [() => true, 'S'], [() => true, 'W'], [() => true, 'N'], [() => true, 'E']]) {
-      entryRoom = pub.find(r => test(r) && exteriorSides(r, F).includes(side));
+      entryRoom = pub.find(r => test(r) && streetRange(r, side));
       if (entryRoom) { entrySide = side; break; }
     }
     {
-      const [s0, s1] = entryRoom.faces[entrySide].span;
+      const [s0, s1] = streetRange(entryRoom, entrySide);
       const width = 3;
       const center = entrySide === 'S' || entrySide === 'N' ? F.x + F.w / 2 : F.y + F.h / 2;
       const nearEnd = Math.abs(s1 - center) < Math.abs(s0 - center);
       const a = nearEnd ? s1 - 1 - width : s0 + 1;
-      openings.push({ kind: 'entry', orient: entrySide === 'S' || entrySide === 'N' ? 'h' : 'v', faces: exteriorFaces(entrySide),
+      openings.push({ kind: 'entry', orient: entrySide === 'S' || entrySide === 'N' ? 'h' : 'v', faces: extFaces(entryRoom, entrySide),
         a, b: a + width, rooms: [{ id: entryRoom.id, side: entrySide }], exterior: entrySide,
         swing: { room: entryRoom.id, side: entrySide, hinge: nearEnd ? 'b' : 'a', width } });
     }
@@ -172,9 +209,8 @@
     rooms.forEach((r, i) => {
       const want = WINDOW_WIDTH[r.type];
       if (!want) return;
-      for (const side of exteriorSides(r, F)) {
-        const [s0, s1] = r.faces[side].span;
-        let free = [[s0 + 0.75, s1 - 0.75]];
+      for (const side of exteriorSides(r)) {
+        let free = extRanges(r, side).map(([p, q]) => [p + 0.75, q - 0.75]).filter(([p, q]) => q - p > 0);
         for (const o of openings) {
           if (o.exterior === side && o.rooms[0].id === i) {
             free = free.flatMap(([p, q]) => [[p, Math.min(q, o.a - 0.75)], [Math.max(p, o.b + 0.75), q]]).filter(([p, q]) => q - p > 0);
@@ -184,7 +220,7 @@
         const width = Math.min(want, q - p);
         if (width < 1.5) continue;
         const mid = (p + q) / 2;
-        openings.push({ kind: 'window', orient: side === 'N' || side === 'S' ? 'h' : 'v', faces: exteriorFaces(side),
+        openings.push({ kind: 'window', orient: side === 'N' || side === 'S' ? 'h' : 'v', faces: extFaces(r, side),
           a: mid - width / 2, b: mid + width / 2, rooms: [{ id: i, side }], exterior: side });
       }
     });
@@ -373,16 +409,21 @@
 
   function draftLayout(layout) {
     const F = layout.footprint;
-    const rooms = layout.rooms.map((r, id) => {
-      const interior = interiorOf(r, F);
-      return { ...r, id, interior, faces: facesOf(interior) };
+    const outside = layout.rooms.filter(r => r.type === 'outside');
+    const rooms = layout.rooms.filter(r => r.type !== 'outside').map((r, id) => {
+      const room = { ...r, id };
+      room.segs = { N: 0, S: 0, W: 0, E: 0 };
+      for (const side of Object.keys(room.segs)) room.segs[side] = sideSegments(room, side, outside, F);
+      room.interior = interiorOf(room);
+      room.faces = facesOf(room.interior);
+      return room;
     });
     const hall = rooms.find(r => r.type === 'hall');
     hall.id = rooms.indexOf(hall);
     const openings = buildOpenings(rooms, F, layout.fixtures || []);
     rooms.forEach(r => { r.furniture = r.type === 'hall' ? [] : furnish(r, openings); });
     rooms.forEach(r => { r.label = r.type === 'hall' ? null : labelFor(r); });
-    return { seed: layout.seed, footprint: F, rooms, openings };
+    return { seed: layout.seed, footprint: F, rooms, outside, openings };
   }
 
   // ── Rendering ──
@@ -405,18 +446,32 @@
         d.push(line(x1, y1, x2, y2));
       }
     };
-    // Outer face of the exterior walls.
-    const ext = side => draft.openings.filter(o => o.exterior === side).map(o => [o.a, o.b]);
-    sideLine('h', F.y, F.x, F.x + F.w, ext('N'));
-    sideLine('h', F.y + F.h, F.x, F.x + F.w, ext('S'));
-    sideLine('v', F.x, F.y, F.y + F.h, ext('W'));
-    sideLine('v', F.x + F.w, F.y, F.y + F.h, ext('E'));
-    // Inner faces: each room's interior outline, broken at its openings.
+    const ORIENT = { N: 'h', S: 'h', W: 'v', E: 'v' };
+    const SIGN = { N: 1, S: -1, W: 1, E: -1 };          // into the room
+    // Which neighbouring sides set where this side's face starts and ends.
+    const CORNERS = { N: [['W', 0], ['E', 0]], S: [['W', 1], ['E', 1]], W: [['N', 0], ['S', 0]], E: [['N', 1], ['S', 1]] };
+    const inset = g => (g.ext ? EXT : INT / 2);
     for (const r of draft.rooms) {
       const gaps = side => draft.openings.filter(o => o.rooms.some(x => x.id === r.id && x.side === side)).map(o => [o.a, o.b]);
+      const extGaps = side => draft.openings.filter(o => o.exterior === side && o.rooms[0].id === r.id).map(o => [o.a, o.b]);
       for (const side of ['N', 'S', 'W', 'E']) {
-        const f = r.faces[side];
-        sideLine(f.orient, f.face, f.span[0], f.span[1], gaps(side));
+        const segs = r.segs[side], orient = ORIENT[side], sign = SIGN[side];
+        const c = { N: r.y, S: r.y + r.h, W: r.x, E: r.x + r.w }[side];
+        const [a0, a1] = orient === 'h' ? [r.x, r.x + r.w] : [r.y, r.y + r.h];
+        const end = ([nb, last]) => { const g = r.segs[nb]; return inset(last ? g[g.length - 1] : g[0]); };
+        const start = a0 + end(CORNERS[side][0]), stop = a1 - end(CORNERS[side][1]);
+        segs.forEach((g, i) => {
+          // Inner face of this stretch.
+          sideLine(orient, c + sign * inset(g), Math.max(g.a, start), Math.min(g.b, stop), gaps(side));
+          // Outer face where the wall is exterior.
+          if (g.ext) sideLine(orient, c, g.a, g.b, extGaps(side));
+          // Where exterior meets interior along a side, close the thicker wall's end.
+          const next = segs[i + 1];
+          if (next && next.ext !== g.ext) {
+            const [x1, y1] = pt(orient, g.b, c), [x2, y2] = pt(orient, g.b, c + sign * EXT);
+            d.push(line(x1, y1, x2, y2));
+          }
+        });
       }
     }
     // Jambs close the wall at each side of every opening.
@@ -559,7 +614,7 @@
     const parts = [`<g class="draft" data-seed="${draft.seed}">`];
     // White sheet over the footprint, so whatever is drawn underneath (the existing
     // plan and its notes) doesn't show through. The page hides it when comparing.
-    parts.push(`<rect class="draft-mask" x="${F.x}" y="${F.y}" width="${F.w}" height="${F.h}" fill="#ffffff" stroke="none"/>`);
+    parts.push(`<path class="draft-mask" fill="#ffffff" stroke="none" d="${draft.rooms.map(r => `M${n3(r.x)} ${n3(r.y)}h${n3(r.w)}v${n3(r.h)}h${n3(-r.w)}Z`).join('')}"/>`);
     parts.push(`<path class="draft-wall" fill="none" stroke="${INK}" stroke-width="${W.wall}" d="${wallPaths(draft)}"/>`);
     parts.push(fireplaceSvg(draft));
     parts.push(`<path class="draft-window" fill="none" stroke="${INK}" stroke-width="${W.fine}" d="${o.glass}"/>`);

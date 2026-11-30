@@ -28,7 +28,7 @@
   }
 
   function rulesText(RULES, FIREPLACE, footprint) {
-    const lines = Object.entries(RULES).filter(([t]) => t !== 'hall')
+    const lines = Object.entries(RULES).filter(([t]) => t !== 'hall' && t !== 'outside')
       .map(([t, r]) => `  - "${t}": short side at least ${r.minSide} ft, area at least ${r.minArea} sf`);
     return [
       `- Rooms are axis-aligned rectangles that exactly tile the footprint (x ${footprint.x} to ${footprint.x + footprint.w}, y ${footprint.y} to ${footprint.y + footprint.h}): no gaps, no overlaps, nothing outside. Use multiples of 0.5 ft for x, y, w, h.`,
@@ -39,6 +39,7 @@
       '- The hall must share at least 3 ft of wall with one room of type living, kitchen-living, kitchen or dining.',
       `- The fireplace is fixed on the north wall (y = 0) from x ${FIREPLACE.x0} to ${FIREPLACE.x1}. The room in front of it must be of type living, kitchen-living or dining, must touch y = 0, and must span at least x ${FIREPLACE.x0 - 0.5} to ${FIREPLACE.x1 + 0.5}.`,
       '- Room names must be unique (for example "Bedroom 2", "Bath 1").',
+      '- THE FOOTPRINT IS LOCKED. Do not change the outside dimensions. The room of type "outside" (the exterior stair corner) is not part of the house: keep it exactly as it is in the current plan. If the markup asks for something that would change the footprint, do not do it; explain in "unmet".',
     ].join('\n');
   }
 

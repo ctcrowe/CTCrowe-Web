@@ -4,7 +4,7 @@
 // (the same shape as a markup's `layout` snapshot). Prints errors (can't be
 // drawn), rule warnings, and what the drafter placed in each room.
 const fs = require('node:fs');
-const { validateLayout } = require('../js/layout-generator.js');
+const { validateLayout, houseArea } = require('../js/layout-generator.js');
 const { draftLayout } = require('../js/plan-drafter.js');
 
 const file = process.argv[2];
@@ -20,7 +20,7 @@ if (v.errors.length) {
   process.exit(1);
 }
 const draft = draftLayout(v.layout);
-console.log(`OK: ${v.layout.rooms.length} rooms, ${Math.round(v.layout.rooms.reduce((s, r) => s + r.area, 0))} sf`);
+console.log(`OK: ${v.layout.rooms.filter(r => r.type !== 'outside').length} rooms, ${Math.round(houseArea(v.layout.rooms))} sf (footprint locked)`);
 for (const r of draft.rooms) {
   const doors = draft.openings.filter(o => o.kind !== 'window' && o.rooms.some(x => x.id === r.id)).map(o => o.kind);
   const items = r.furniture.map(f => f.kind).join(', ') || '-';
