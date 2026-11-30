@@ -1,8 +1,7 @@
 name: PR checks
 
 on:
-  pull_request:
-    branches: [main]
+  pull_request:          # every PR, including ones stacked on another PR's branch
   push:
     branches: [main]
   workflow_dispatch:
