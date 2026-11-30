@@ -69,6 +69,16 @@ for (const page of htmlFiles) {
     assert.deepEqual(missing, [], `broken references in ${rel(page)}`);
   });
 
+  test(`${rel(page)}: links point at files, not folders`, () => {
+    // A link to a folder ("house/", "../") works on GitHub Pages but shows a
+    // directory listing when the site is opened from disk. Link to index.html instead.
+    const folders = localRefs(html).filter(ref => {
+      const target = ref.startsWith('/') ? path.join(ROOT, ref) : path.join(path.dirname(page), ref);
+      return ref === '' || (fs.existsSync(target) && fs.statSync(target).isDirectory());
+    });
+    assert.deepEqual(folders, [], `link to the folder's index.html instead`);
+  });
+
   test(`${rel(page)}: scripts parse`, () => {
     const inline = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map(m => m[1]);
     inline.forEach((code, i) => {
