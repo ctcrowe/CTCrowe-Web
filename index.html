@@ -2,69 +2,164 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="X-UA-Compatible" content="IE=edge">
-  <meta name="viewport" content="width=device-width,
-    initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
-  <title>Charlie Crowe - Resume</title>
-  <link rel="stylesheet" href="css/styles.css" />
-  <link rel="stylesheet" href="css/hamburger.css" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Charlie Crowe — Architect &amp; Generative Design</title>
+  <meta name="description" content="Charlie Crowe is a California licensed architect working on generative design: using code to explore, evaluate, and refine building design options.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/home.css">
 </head>
 <body>
-  <div class="pullout">
-    <label class="hamburger-menu">
-      <input type="checkbox" />
-    </label>
-    <aside class="sidebar">
-      <nav>
-        <div><a href="https://www.linkedin.com/in/charlie-crowe-b925174a">LinkedIn</a></div>
-        <div><a href="https://github.com/ctcrowe">GitHub</a></div>
-        <div><a href="https://ccrowe.com/house">House Projects</a></div>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="logo" href="#top">Charlie Crowe<span>.</span></a>
+      <nav class="nav" aria-label="Main">
+        <a href="#work">Work</a>
+        <a href="#about">About</a>
+        <a href="pdf/CCrowe_Resume.pdf" target="_blank" rel="noopener">Resume</a>
       </nav>
-    </aside>
-  </div>
-  <div class="body">
-    <div class= "name">
-      Charlie Crowe
     </div>
-    <div class="description">I'm Charlie! a California licensed Architect with a passion for learning new things and researching technology to improve my professional responsibilities.
-        I specialize in building detailing and drawing optimization with the Revit API and C# but I have also dabbled with Python, Javascript, and building custom
-        neural networks and transformers. Want more? Just ask!</div>
-    <div class= "Title">
-      Tools Revit Should Have
-    </div>
-    <div class="blogging">
-      <image class="gifs" source src="gif/GridlineLocator.gif" />
-      <div>
-        Natively tracking where elements are in a model would be handled better by a parameter so that this information can be scheduled and found by more novice users. I frequently find that while working with beginners, they place many elements that they immediately "can't find" or lose track of. To fix this. I've implemented an IUpdater via the Revit api that tracks the locations of every element in your model in real time while you are working in the model and relays that back to a parameter, "CLOSEST GRID". The same updater confirms that the parameter is inside of the model and caches all gridline locations for quick processing.
-        <br>
-        <br>
-        To prevent failures inside of the model due to working in unwanted transactions. A failures processor is attached to the model as well, which prevents triggering whenever the processor finds an unwanted transaction name. This prevents failing or creating issues when syncronizing with central or opening models that could otherwise occur.
+  </header>
+
+  <main id="top">
+    <!-- ── Hero ── -->
+    <section class="hero" aria-labelledby="hero-title">
+      <canvas id="plan-canvas" aria-hidden="true"></canvas>
+      <div class="wrap">
+        <p class="eyebrow">Architect · Generative design</p>
+        <h1 id="hero-title">Designing the rules, not just the drawings.</h1>
+        <p class="lede">I'm a California licensed architect who writes code to generate, test, and refine design options, so teams can explore more of the design space and choose with evidence.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#work">See the work</a>
+          <a class="btn" href="pdf/CCrowe_Resume.pdf" target="_blank" rel="noopener">Resume</a>
+          <button class="seed-tag" id="regen" type="button" title="Generate a new plan">seed <span id="seed-value">—</span> ↻</button>
+        </div>
       </div>
+    </section>
+
+    <!-- ── Work ── -->
+    <section id="work" aria-labelledby="work-title">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Work</p>
+          <h2 id="work-title">Selected projects</h2>
+        </div>
+
+        <div class="work-group">
+          <h3>Generative design</h3>
+          <div class="cards">
+            <!--
+              PLACEHOLDER CARD: replace the text, add an image in .card-media
+              (<img src="..." alt="...">), and delete data-placeholder when done.
+            -->
+            <article class="card" data-placeholder>
+              <div class="card-media">project image</div>
+              <div class="card-body">
+                <h4>Project title</h4>
+                <p>What problem the project solved, what the generator produced, and how options were evaluated.</p>
+                <ul class="tags"><li>tool</li><li>tool</li></ul>
+              </div>
+            </article>
+            <!-- PLACEHOLDER CARD: see note above. -->
+            <article class="card" data-placeholder>
+              <div class="card-media">project image</div>
+              <div class="card-body">
+                <h4>Project title</h4>
+                <p>What problem the project solved, what the generator produced, and how options were evaluated.</p>
+                <ul class="tags"><li>tool</li><li>tool</li></ul>
+              </div>
+            </article>
+          </div>
+        </div>
+
+        <div class="work-group">
+          <h3>Tools &amp; automation</h3>
+          <div class="cards">
+            <article class="card feature">
+              <div class="card-media">
+                <img src="gif/GridlineLocator.gif" alt="Revit model where selecting elements shows their closest gridline in a CLOSEST GRID parameter" loading="lazy">
+              </div>
+              <div class="card-body">
+                <h4>Gridline Locator for Revit</h4>
+                <p>Tracking where elements are in a model works better as a parameter, so it can be scheduled and found by newer users who often place elements and then can't find them. An IUpdater built on the Revit API tracks every element's location in real time and writes it to a <strong>CLOSEST GRID</strong> parameter. It confirms the parameter exists in the model and caches gridline locations for fast processing.</p>
+                <p>A failures processor attached to the model skips unwanted transactions by name, which avoids errors when syncing with central or opening models.</p>
+                <ul class="tags"><li>Revit API</li><li>C#</li><li>IUpdater</li></ul>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── About ── -->
+    <section id="about" aria-labelledby="about-title">
+      <div class="wrap about">
+        <div>
+          <p class="eyebrow">About</p>
+          <h2 id="about-title">Hi, I'm Charlie.</h2>
+          <p>I'm a California licensed architect with a passion for learning new things and researching technology that improves how architects work.</p>
+          <p>I specialize in building detailing and drawing optimization with the Revit API and C#. I also work in Python and JavaScript, and I've built custom neural networks and transformers. Want more? Just ask!</p>
+        </div>
+        <ul class="skills" aria-label="Skills">
+          <li><span>Practice</span><span>Licensed Architect (CA)</span></li>
+          <li><span>Specialty</span><span>Detailing, drawing optimization</span></li>
+          <li><span>BIM</span><span>Revit API, C#</span></li>
+          <li><span>Code</span><span>Python, JavaScript, HTML/CSS</span></li>
+          <li><span>ML</span><span>Neural networks, transformers</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ── Contact ── -->
+    <section class="contact" aria-labelledby="contact-title">
+      <div class="wrap">
+        <h2 id="contact-title">Let's talk design systems.</h2>
+        <p>Interested in generative design, Revit automation, or just comparing notes? Reach out.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://www.linkedin.com/in/charlie-crowe-b925174a" target="_blank" rel="noopener">LinkedIn</a>
+          <a class="btn" href="https://github.com/ctcrowe" target="_blank" rel="noopener">GitHub</a>
+          <a class="btn" href="pdf/CCrowe_Resume.pdf" target="_blank" rel="noopener">Resume (PDF)</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <span>© Charlie Crowe</span>
+      <a href="house/">House Projects</a>
     </div>
-    <div class ="resume-data">
-        <div> Download my resume below: </div>
-        <a class="resume-link" href="pdf/CCrowe_Resume.pdf" target="_blank">View My Resume</a>
-    <div class="sign-off">More to Come! </div>
-  </div>
+  </footer>
+
+  <script src="js/plan-generator.js"></script>
+  <script>
+    (function () {
+      const canvas = document.getElementById('plan-canvas');
+      const seedEl = document.getElementById('seed-value');
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+      let seed = Math.floor(Math.random() * 100000);
+
+      function render(animate) {
+        const color = getComputedStyle(document.documentElement).getPropertyValue('--plan').trim() || '#000';
+        seedEl.textContent = String(seed).padStart(5, '0');
+        PlanGenerator.draw(canvas, seed, { color, animate: animate && !reduceMotion.matches });
+      }
+
+      document.getElementById('regen').addEventListener('click', () => {
+        seed = Math.floor(Math.random() * 100000);
+        render(true);
+      });
+
+      let resizeTimer;
+      window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => render(false), 150);
+      });
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => render(false));
+
+      render(true);
+    })();
+  </script>
 </body>
 </html>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
